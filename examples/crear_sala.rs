@@ -59,7 +59,7 @@ fn main() -> io::Result<()> {
             "ayuda",
             "!auth · !ping · !sumar <a> <b> · !marcador · Admin: !iniciar !pausa !seguir !detener",
         )?;
-    room.announcement()
+    room.message()
         .color(0x80dfbc)
         .sound(Sound::Silent)
         .command_with("!", "ping", |p, _| format!("Tu ping es de {} ms", p.ping))?;

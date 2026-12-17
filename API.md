@@ -85,28 +85,35 @@ sala.announcement().public().color(0x87CEFA)
 | `.sound(...)` | `Sound::Chat` por defecto, `Sound::Silent` o `Sound::Notification`. |
 | `.public()` | Difunde la respuesta a todos. Funciona con anuncios y mensajes. |
 
-Para hablar en el chat con el nombre del anfitrión, activa su jugador antes de abrir la sala. El chat usa la apariencia y el sonido del cliente. Los ajustes de color, estilo y sonido están disponibles en los anuncios.
+### Mensajes con anfitrión invisible
+
+`sala.message()` acepta `.color()`, `.style()` y `.sound()` con los tres métodos de comandos. Cuando el anfitrión es invisible o eliges cualquiera de esos ajustes, la biblioteca envía un anuncio con el nombre del remitente delante del texto. Con la configuración predeterminada, el jugador verá **Servidor: ¡Hola!**. Puedes cambiar el nombre con `config.player_name` antes de abrir la sala.
 
 ```rust
-let mut config = hax_ad_core::RoomConfig::new("Mi sala");
-config.no_player = false;
+use hax_ad_core::{RoomConfig, Sound, Style};
+
+let mut config = RoomConfig::new("Mi sala");
 config.player_name = "Árbitro".into();
 let mut sala = config.open()?;
-sala.message().command("!", "info", "Bienvenido a la sala")?;
-sala.message().public().command_with("!", "listo", |p, _| {
-    format!("{} está listo", p.name)
-})?;
+sala.message().color(0x00FF00).style(Style::Bold).sound(Sound::Notification)
+    .command("!", "hola", "¡Hola!")?;
+sala.message().sound(Sound::Silent)
+    .command_with("!", "ping", |p, _| format!("Tu ping es de {} ms", p.ping))?;
+sala.message().public().color(0xFFD700)
+    .command_args("!", "saludo", |_, args| {
+        format!("¡Hola, {}!", args.first().copied().unwrap_or("equipo"))
+    })?;
 sala.listen()
 ```
 
-Si el anfitrión está oculto, registrar un comando de chat devuelve un error. Para responder desde una sala con `no_player = true`, usa `announcement()`. El modo público permite que cualquier jugador active una respuesta para todos. Evita incluir datos privados.
+En este ejemplo, solo quien escribe `!hola` recibe **Árbitro: ¡Hola!**. Con `!saludo Ana` todos reciben **Árbitro: ¡Hola, Ana!**. Usa `announcement()` si prefieres omitir el nombre. Con anfitrión visible (`no_player = false`) y sin ajustes de formato, `message()` conserva el chat normal. El método directo `send_chat()` sigue requiriendo un anfitrión visible.
 
 ### Reglas comunes
 
 - Las funciones de respuesta de `command_with` y `command_args` deben cumplir `Send + Sync + 'static`. Si necesitas usar un `String` de tu programa, captura su valor con `move`.
 - El prefijo y el nombre deben tener contenido y no pueden incluir espacios. Juntos admiten hasta 140 unidades UTF-16. Se distingue entre mayúsculas y minúsculas. `!ping2` no activa `!ping`. Registrar el mismo comando otra vez sustituye su respuesta.
 - El motor intercepta los comandos registrados antes de `filter_chat`. No los difunde ni genera otro `PlayerChat` para ellos. Los demás mensajes siguen el filtro habitual. Para acciones de administración usa `PlayerChat` y verifica los permisos.
-- Las respuestas deben tener contenido. Los anuncios admiten hasta 1000 unidades UTF-16 y los mensajes de chat hasta 140. Si una respuesta dinámica incumple el límite, se genera `RoomEvent::CommandError`. Evita operaciones lentas dentro de la función.
+- Las respuestas deben tener contenido. Los anuncios admiten hasta 1000 unidades UTF-16, incluido el nombre y el separador cuando se usa `message()`. El chat normal admite hasta 140. Si una respuesta dinámica incumple el límite, se genera `RoomEvent::CommandError`. Evita operaciones lentas dentro de la función.
 
 ## Del primer comando al primer evento
 

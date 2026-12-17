@@ -1,11 +1,13 @@
-use hax_ad_core::{hb_init, RoomConfig, RoomEvent, RoomHost};
+use hax_ad_core::{RoomConfig, RoomEvent};
 use std::{env, io};
+
+// Pega aquí tu token privado o deja "" para usar HAXBALL_TOKEN.
+const TOKEN: &str = "";
 
 fn main() -> io::Result<()> {
     let local = env::args().any(|a| a == "--local");
     let config = RoomConfig {
         room_name: "HaxAdCore | Futsal".into(),
-        token: env::var("HAXBALL_TOKEN").unwrap_or_default(),
         max_players: 16,
         public: env::var("HAXBALL_PUBLIC").as_deref() == Ok("1"),
         no_player: true,
@@ -13,9 +15,9 @@ fn main() -> io::Result<()> {
         ..Default::default()
     };
     let mut room = if local {
-        RoomHost::local(config)?
+        config.local()?
     } else {
-        hb_init(config)?
+        config.token(TOKEN).open()?
     };
     room.set_default_stadium("Big")?;
     room.set_score_limit(5)?;

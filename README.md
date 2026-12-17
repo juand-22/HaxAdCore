@@ -88,8 +88,10 @@ Reemplaza el contenido de `src/main.rs` por este ejemplo. El anfitrión espera c
 ```rust
 use hax_ad_core::RoomConfig;
 
+const TOKEN: &str = "";
+
 fn main() -> std::io::Result<()> {
-    let mut sala = RoomConfig::new("Mi sala").players(12).open()?;
+    let mut sala = RoomConfig::new("Mi sala").players(12).token(TOKEN).open()?;
     sala.set_default_stadium("Big")?;
     sala.set_score_limit(5)?;
     sala.set_time_limit(0)?;
@@ -97,7 +99,13 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-Genera un [token de anfitrión](https://www.haxball.com/headlesstoken). En PowerShell, desde tu proyecto, usa este bloque para introducirlo sin mostrarlo en pantalla y retirarlo del entorno al terminar.
+Genera un [token de anfitrión](https://www.haxball.com/headlesstoken), pégalo entre las comillas de `TOKEN` y ejecuta `cargo run --release`. También puedes escribir `.token("TU_TOKEN")` directamente antes de `.open()?`.
+
+**Mantén privado el token.** Si lo escribes en Rust, puede quedar dentro del ejecutable. Evita publicar el código o distribuir el binario con el token incluido.
+
+### Alternativa con variable de entorno
+
+Deja `TOKEN` vacío para usar `HAXBALL_TOKEN`. En PowerShell, desde tu proyecto, usa este bloque para introducirlo sin mostrarlo en pantalla y retirarlo del entorno al terminar.
 
 ```powershell
 $env:HAXBALL_TOKEN = [System.Net.NetworkCredential]::new("", (Read-Host "Token" -AsSecureString)).Password
@@ -138,13 +146,14 @@ cargo run --locked --release --example crear_sala -- --local
 | [room](examples/room.rs) | Muestra cómo manejar eventos de sala en Rust. |
 | [sandbox](examples/sandbox.rs) | Prueba el movimiento con dos jugadores locales. |
 
-Para abrir el ejemplo completo online, usa el bloque de PowerShell de [Sala online](#sala-online) desde la carpeta de la biblioteca y sustituye la línea de Cargo por `cargo run --locked --release --example crear_sala`.
+Para abrir el ejemplo completo online, pega el token en `TOKEN` al principio de [crear_sala.rs](examples/crear_sala.rs) y ejecuta `cargo run --locked --release --example crear_sala` desde la carpeta de la biblioteca.
 
 ### Reglas del ejemplo completo
 
 Edita las constantes al principio de [crear_sala.rs](examples/crear_sala.rs) y vuelve a ejecutar Cargo. El ejemplo lee la contraseña opcional de `HAXBALL_PASSWORD`. En tu propio programa debes asignarla a `config.password` o usar `.password(...)`.
 
 ```rust
+const TOKEN: &str = "";
 const NOMBRE: &str = "Mi sala de HaxBall";
 const JUGADORES: u8 = 16;
 const PUBLICA: bool = false;
@@ -174,7 +183,8 @@ El siguiente programa completo oculta los comandos del chat público y permite q
 use hax_ad_core::{RoomConfig, RoomEvent, Team};
 
 fn main() -> std::io::Result<()> {
-    let mut sala = RoomConfig::new("Entrenamiento").players(10).open()?;
+    // Pega tu token entre las comillas o deja el campo vacío para usar HAXBALL_TOKEN.
+    let mut sala = RoomConfig::new("Entrenamiento").players(10).token("").open()?;
     sala.set_default_stadium("Big")?;
     sala.set_score_limit(5)?;
     sala.set_time_limit(0)?;
@@ -213,7 +223,7 @@ El anfitrión procesa las órdenes en un hilo separado. Tras una modificación, 
 | maxPlayers, public | `max_players` de 1 a 30 y `public`. También `.players(12).public(true)` |
 | noPlayer | `no_player` vale true por defecto. El anfitrión conserva su autoridad sin ocupar plaza |
 | password | `.password("clave")` o `password: Some(...)`. El ejemplo completo lee `HAXBALL_PASSWORD` |
-| token | `.open()` lee HAXBALL_TOKEN si no se proporcionó `.token(...)`. `hb_init` usa el valor de la configuración |
+| token | `.token("TU_TOKEN").open()?` usa el valor del código. Si está vacío, `.open()` lee `HAXBALL_TOKEN`. `hb_init` usa el valor de la configuración |
 | geo | `geo: hax_ad_core::directory::Location::new("ec", -0.18, -78.47)` |
 | Pruebas sin Internet | `RoomConfig::new("Local").local()?` simula sin publicar ni admitir conexiones externas |
 
@@ -386,7 +396,7 @@ Las pruebas que contactan con salas públicas están desactivadas por defecto. P
 |---|---|
 | Cargo no encuentra el paquete | Usa `package = "HaxAdCore"` y el nombre `hax_ad_core` en los imports. Para una copia local, comprueba la ruta y conserva `vendor/webrtc`. |
 | Cargo no encuentra el ejemplo | Los ejemplos pertenecen al repositorio. En tu propia aplicación ejecuta `cargo run --release`. |
-| Falta el token o fue rechazado | Genera otro token e inicia el proceso en la terminal donde definiste `HAXBALL_TOKEN`. Para pruebas sin conexión usa `.local()?`. |
+| Falta el token o fue rechazado | Genera otro token y actualiza `TOKEN` o déjalo vacío y define `HAXBALL_TOKEN`. Para pruebas sin conexión usa `.local()?`. |
 | No veo la sala en el listado | Comprueba `.public(true)` y espera el enlace. Una sala local solo admite simulación. |
 | El partido no empieza | El ejemplo mínimo no inicia partidos automáticamente. Usa `start_game()?` o reúne jugadores en ambos equipos en el ejemplo completo. |
 | Leo el estado anterior | Llama a `sync()?` o espera el evento correspondiente y revisa `CommandError`. |

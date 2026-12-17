@@ -8,7 +8,8 @@ Empieza con [el ejemplo mínimo](examples/simple.rs) o modifica [el servidor con
 use hax_ad_core::{RoomConfig, RoomEvent, Team};
 
 fn main() -> std::io::Result<()> {
-    let mut sala = RoomConfig::new("Entrenamiento").players(10).open()?;
+    // Pega tu token entre las comillas o deja el campo vacío para usar HAXBALL_TOKEN.
+    let mut sala = RoomConfig::new("Entrenamiento").players(10).token("").open()?;
     sala.set_default_stadium("Big")?;
     sala.set_score_limit(5)?;
     sala.set_time_limit(0)?;
@@ -44,8 +45,8 @@ El anfitrión procesa las órdenes en un hilo separado. Tras una modificación, 
 | roomName, playerName | `room_name`, `player_name` |
 | maxPlayers, public | `max_players` de 1 a 30 y `public`. También `.players(12).public(true)` |
 | noPlayer | `no_player` vale true por defecto. El anfitrión conserva su autoridad sin ocupar plaza |
-| password | `.password("clave")` o `password: Some(...)`. El lanzador usa HAXBALL_PASSWORD |
-| token | `.open()` lee HAXBALL_TOKEN si no se proporcionó `.token(...)`. `hb_init` usa el valor de la configuración |
+| password | `.password("clave")` o `password: Some(...)`. El ejemplo completo lee `HAXBALL_PASSWORD` |
+| token | `.token("TU_TOKEN").open()?` usa el valor del código. Si está vacío, `.open()` lee `HAXBALL_TOKEN`. `hb_init` usa el valor de la configuración |
 | geo | `geo: hax_ad_core::directory::Location::new("ec", -0.18, -78.47)` |
 | Pruebas sin Internet | `RoomConfig::new("Local").local()?` simula sin publicar ni admitir conexiones externas |
 

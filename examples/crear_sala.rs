@@ -5,6 +5,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+// Pega aquí tu token privado o deja "" para usar HAXBALL_TOKEN.
+const TOKEN: &str = "";
+
 // Personaliza estas reglas en Rust y vuelve a ejecutar el ejemplo con Cargo.
 const NOMBRE: &str = "Mi sala de HaxBall";
 const JUGADORES: u8 = 16;
@@ -37,7 +40,11 @@ fn main() -> io::Result<()> {
     }
     let mut cfg = RoomConfig::new(NOMBRE).players(JUGADORES).public(PUBLICA);
     cfg.password = env::var("HAXBALL_PASSWORD").ok();
-    let mut room = if local { cfg.local()? } else { cfg.open()? };
+    let mut room = if local {
+        cfg.local()?
+    } else {
+        cfg.token(TOKEN).open()?
+    };
     room.set_default_stadium(ESTADIO)?;
     room.set_score_limit(GOLES)?;
     room.set_time_limit(MINUTOS)?;

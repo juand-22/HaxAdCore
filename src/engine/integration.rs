@@ -32,9 +32,11 @@ fn webrtc_room(headless: bool) -> Result<()> {
     let (host_tx, host_rx) = mpsc::channel();
     host.events = host_tx;
     let mut filtered = false;
+    let mut command_received = false;
     let mut welcomed = false;
     if headless {
         let services = Arc::new(crate::headless::Services::default());
+        services.register_command("!hola".into(), Arc::new(|_, _| "Hola".into()));
         *services.filter.lock().unwrap() = Some(Arc::new(|_, msg| msg != "!secret"));
         host.services = Some(services);
     }
@@ -96,6 +98,7 @@ fn webrtc_room(headless: bool) -> Result<()> {
                 host.command(json!({"cmd":"admin","id":1,"value":true}))?;
                 host.command(json!({"cmd":"announce","text":"Welcome","target":1}))?;
                 guest.command(json!({"cmd":"chat","text":"!secret"}))?;
+                guest.command(json!({"cmd":"chat","text":"!hola Juan"}))?;
             }
             assert_eq!(guest.me, 1);
             guest.command(json!({"cmd":"team","id":1,"team":2}))?;
@@ -104,18 +107,24 @@ fn webrtc_room(headless: bool) -> Result<()> {
         }
         host.advance()?;
         for m in host_rx.try_iter() {
+            if m["text"] == "!hola Juan" {
+                assert_eq!(m["event"], "quick_command");
+                assert_eq!(m["by"], 1);
+                command_received = true;
+            }
             if m["text"] == "!secret" {
                 filtered = true;
             }
         }
         for m in guest_rx.try_iter() {
             assert_ne!(m["text"], "!secret");
+            assert_ne!(m["text"], "!hola Juan");
             if m["text"] == "Welcome" {
                 welcomed = true;
             }
         }
         if sent
-            && (!headless || (filtered && welcomed))
+            && (!headless || (filtered && welcomed && command_received))
             && guest.tick > 0
             && guest.room.players[idx].input == 4
             && (!headless || guest.room.players[idx].admin == 1)

@@ -51,6 +51,25 @@ fn main() -> io::Result<()> {
     if RECAPTCHA && !local {
         room.set_require_recaptcha(true)?;
     }
+    room.command(
+        "!",
+        "ayuda",
+        "!auth · !ping · !sumar <a> <b> · !marcador · Admin: !iniciar !pausa !seguir !detener",
+    )?;
+    room.command_with("!", "ping", |p, _| format!("Tu ping es de {} ms", p.ping))?;
+    room.command_args("!", "sumar", |jugador, args| {
+        let [a, b] = args else {
+            return "Uso: !sumar <a> <b>".into();
+        };
+        let (Ok(a), Ok(b)) = (a.parse::<i32>(), b.parse::<i32>()) else {
+            return "Escribe dos números enteros de 32 bits.".into();
+        };
+        format!(
+            "{}, el resultado es {}",
+            jugador.name,
+            i64::from(a) + i64::from(b)
+        )
+    })?;
     room.filter_chat(|_, text| !text.starts_with('!'));
     room.sync()?;
     println!(
@@ -113,11 +132,6 @@ fn main() -> io::Result<()> {
             }
             RoomEvent::PlayerChat { player: p, text } if text.starts_with('!') => {
                 match text.trim() {
-                    "!ayuda" => r.send_announcement(
-                        "!auth · !marcador · Admin: !iniciar !pausa !seguir !detener",
-                        Some(p.id),
-                        None,
-                    )?,
                     "!auth" => r.send_announcement(
                         p.auth.as_deref().unwrap_or("Sin identidad verificada"),
                         Some(p.id),

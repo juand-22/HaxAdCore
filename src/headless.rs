@@ -450,6 +450,7 @@ impl RoomHost {
                 red: serde_json::from_value(v["red"].clone())?,
                 blue: serde_json::from_value(v["blue"].clone())?,
             },
+            "quick_command" => return self.reply_to_command(by, &text()),
             "chat" if v["announcement"].is_array() => RoomEvent::Announcement(text()),
             "chat" if v["by"].is_number() => {
                 let Some(player) = self.get_player(by).cloned() else {

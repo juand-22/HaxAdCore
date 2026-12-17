@@ -298,6 +298,10 @@ impl Session {
                             return Ok(());
                         }
                         if let Some(s) = &self.services {
+                            if s.is_command(&text) {
+                                self.emit(json!({"event":"quick_command","by":pid,"text":text}));
+                                return Ok(());
+                            }
                             let filter = s.filter.lock().unwrap().clone();
                             if let Some(f) = filter {
                                 if !std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

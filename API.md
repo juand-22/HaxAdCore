@@ -2,6 +2,63 @@
 
 Empieza con [el ejemplo mínimo](examples/simple.rs) o modifica [el servidor configurable](examples/crear_sala.rs). Esta tabla relaciona la [API Headless oficial](https://github.com/haxball/haxball-issues/wiki/Headless-Host) usada por [haxball.js](https://github.com/mertushka/haxball.js/) con su equivalente en Rust.
 
+## Comandos rápidos
+
+Registra los comandos después de abrir la sala y antes de llamar a `sala.listen()` o `sala.run(...)`. Cada jugador recibe su respuesta en privado.
+
+| Método | Úsalo para | Ejemplo en el chat |
+|---|---|---|
+| `command()` | Devolver siempre el mismo mensaje | `!reglas` |
+| `command_with()` | Leer el texto completo y los datos del jugador | `::saluda Ana María` |
+| `command_args()` | Validar varias palabras o números por separado | `!test Carlos 20 Ecuador` |
+
+Los tres métodos devuelven `std::io::Result<()>`. Usa `?` al registrarlos. Puedes pegar los siguientes bloques juntos en la misma función, con `sala` ya abierta.
+
+### `command()` · Respuesta fija
+
+Registra un mensaje privado para quien escriba el comando. Acepta `&str` o `String` e ignora los argumentos adicionales. Para variar la respuesta según el jugador, usa `command_with`.
+
+```rust
+sala.command("!", "reglas", "Respeta a los demás y juega limpio.")?;
+```
+
+Al escribir `!reglas`, el jugador recibe «Respeta a los demás y juega limpio».
+
+### `command_with()` · Texto completo
+
+La función recibe `&Player` y `&str` y devuelve un `String` privado. El texto excluye el comando y los espacios de los extremos, pero conserva los espacios interiores. Si falta el texto, recibe `""`.
+
+```rust
+sala.command_with("::", "saluda", |jugador, texto| {
+    let nombre = if texto.is_empty() { jugador.name.as_str() } else { texto };
+    format!("¡Hola, {nombre}!")
+})?;
+```
+
+`::saluda Ana María` devuelve «¡Hola, Ana María!». Si Juan escribe `::saluda`, recibe «¡Hola, Juan!».
+
+### `command_args()` · Argumentos separados
+
+La función recibe `&Player` y `&[&str]` y devuelve un `String` privado. Los espacios y las tabulaciones separan palabras. El comando queda fuera de la lista. Sin argumentos se recibe `[]`. Las comillas son literales.
+
+```rust
+sala.command_args("!", "test", |jugador, args| {
+    let [nombre, edad, pais] = args else {
+        return "Uso: !test <nombre> <edad> <país>".into();
+    };
+    format!("{} escribió {nombre}, {edad}, {pais}", jugador.name)
+})?;
+```
+
+`!test Carlos 20 Ecuador` entrega `["Carlos", "20", "Ecuador"]`. El patrón exige exactamente tres argumentos. Para argumentos opcionales usa `args.first()` o `args.get(1)`.
+
+### Reglas comunes
+
+- Las funciones de respuesta de `command_with` y `command_args` deben cumplir `Send + Sync + 'static`. Si necesitas usar un `String` de tu programa, captura su valor con `move`.
+- El prefijo y el nombre deben tener contenido y no pueden incluir espacios. Juntos admiten hasta 140 unidades UTF-16. Se distingue entre mayúsculas y minúsculas. `!ping2` no activa `!ping`. Registrar el mismo comando otra vez sustituye su respuesta.
+- El motor intercepta los comandos registrados antes de `filter_chat`. No los difunde ni genera otro `PlayerChat` para ellos. Los demás mensajes siguen el filtro habitual. Para acciones de administración usa `PlayerChat` y verifica los permisos.
+- Las respuestas admiten de 1 a 1000 unidades UTF-16. Si una respuesta dinámica incumple el límite, se genera `RoomEvent::CommandError`. Evita operaciones lentas dentro de la función.
+
 ## Del primer comando al primer evento
 
 ```rust

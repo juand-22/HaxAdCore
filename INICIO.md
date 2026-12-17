@@ -36,6 +36,8 @@ Comparte el enlace que imprime la consola. Mantén el proceso abierto mientras j
 
 ### Personalizar las reglas
 
+Para añadir respuestas privadas como `!ping`, consulta [Comandos rápidos](API.md#comandos-rápidos).
+
 - `BIENVENIDA` admite `{nombre}` para saludar a cada jugador. Usa una cadena vacía para desactivar el saludo.
 - `EQUIPOS_AUTOMATICOS` equilibra los equipos al entrar e inicia la partida cuando ambos tienen jugadores.
 - `RECAPTCHA` solicita verificación en línea. `GRABAR` guarda las partidas terminadas en la carpeta `repeticiones`.
@@ -47,7 +49,7 @@ const ADMINS: &[&str] = &["TU_IDENTIFICADOR"];
 
 Deja `ADMIN_AL_PRIMERO` en `false` si juegas con desconocidos. Al activarlo, el primer jugador obtiene permisos cuando falta un administrador.
 
-Todos pueden usar **!ayuda**, **!auth** y **!marcador**. Los administradores también pueden usar **!iniciar**, **!pausa**, **!seguir** y **!detener**.
+Todos pueden usar **!ayuda**, **!ping**, **!sumar**, **!auth** y **!marcador**. Los administradores también pueden usar **!iniciar**, **!pausa**, **!seguir** y **!detener**.
 
 ## Ejemplo mínimo
 

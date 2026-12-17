@@ -120,18 +120,118 @@ pub(crate) struct Live {
     pub recording: Option<Vec<u8>>,
 }
 type Filter = Arc<dyn Fn(u32, &str) -> bool + Send + Sync>;
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ReplyFormat {
+    chat: bool,
+    public: bool,
+    color: Option<u32>,
+    style: Option<Style>,
+    sound: Option<Sound>,
+}
+impl ReplyFormat {
+    fn limit(self) -> usize {
+        if self.chat {
+            140
+        } else {
+            1000
+        }
+    }
+}
+
+/// Formato de las respuestas de un comando. Se crea con [RoomHost::announcement]
+/// o [RoomHost::message]. El formato solo afecta a los comandos que registres aquí.
+#[must_use]
+pub struct CommandBuilder<'a, const CHAT: bool> {
+    room: &'a RoomHost,
+    format: ReplyFormat,
+}
+impl CommandBuilder<'_, false> {
+    /// Color RGB de 0x000000 a 0xFFFFFF.
+    pub fn color(mut self, rgb: u32) -> Self {
+        self.format.color = Some(rgb);
+        self
+    }
+    /// El estilo predeterminado es [Style::Normal].
+    pub fn style(mut self, style: Style) -> Self {
+        self.format.style = Some(style);
+        self
+    }
+    /// El sonido predeterminado es [Sound::Chat].
+    pub fn sound(mut self, sound: Sound) -> Self {
+        self.format.sound = Some(sound);
+        self
+    }
+}
+impl<const CHAT: bool> CommandBuilder<'_, CHAT> {
+    /// Envía la respuesta a todos los jugadores. El comando sigue oculto.
+    pub fn public(mut self) -> Self {
+        self.format.public = true;
+        self
+    }
+    /// Registra una respuesta fija con este formato.
+    pub fn command(&self, prefix: &str, name: &str, reply: impl Into<String>) -> io::Result<()> {
+        let reply = reply.into();
+        if reply.is_empty() || reply.encode_utf16().count() > self.format.limit() {
+            return Err(invalid(
+                "La respuesta está vacía o supera el límite del formato",
+            ));
+        }
+        self.command_with(prefix, name, move |_, _| reply.clone())
+    }
+
+    /// Genera la respuesta a partir del jugador y el texto completo.
+    pub fn command_with(
+        &self,
+        prefix: &str,
+        name: &str,
+        reply: impl Fn(&Player, &str) -> String + Send + Sync + 'static,
+    ) -> io::Result<()> {
+        let key = format!("{prefix}{name}");
+        if prefix.is_empty()
+            || name.is_empty()
+            || key.contains(char::is_whitespace)
+            || key.encode_utf16().count() > 140
+        {
+            return Err(invalid("Prefijo o nombre de comando inválido"));
+        }
+        if self.format.color.is_some_and(|color| color > 0xffffff) {
+            return Err(invalid("Color RGB inválido"));
+        }
+        if self.format.chat && self.room.get_player(0).is_none() {
+            return Err(invalid("Los mensajes de chat requieren no_player = false"));
+        }
+        self.room
+            .services
+            .register_command(key, self.format, Arc::new(reply));
+        Ok(())
+    }
+
+    /// Genera la respuesta a partir del jugador y los argumentos separados.
+    pub fn command_args(
+        &self,
+        prefix: &str,
+        name: &str,
+        reply: impl Fn(&Player, &[&str]) -> String + Send + Sync + 'static,
+    ) -> io::Result<()> {
+        self.command_with(prefix, name, move |player, text| {
+            let args: Vec<_> = text.split_whitespace().collect();
+            reply(player, &args)
+        })
+    }
+}
+
 type Reply = Arc<dyn Fn(&Player, &str) -> String + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct Services {
-    commands: Mutex<std::collections::HashMap<String, Reply>>,
+    commands: Mutex<std::collections::HashMap<String, (ReplyFormat, Reply)>>,
     pub live: Mutex<Live>,
     pub filter: Mutex<Option<Filter>>,
     pub ticks: AtomicBool,
     pub tick_pending: AtomicBool,
 }
 impl Services {
-    pub(crate) fn register_command(&self, key: String, reply: Reply) {
-        self.commands.lock().unwrap().insert(key, reply);
+    pub(crate) fn register_command(&self, key: String, format: ReplyFormat, reply: Reply) {
+        self.commands.lock().unwrap().insert(key, (format, reply));
     }
     pub(crate) fn is_command(&self, text: &str) -> bool {
         let key = text.split_whitespace().next().unwrap_or_default();
@@ -151,13 +251,7 @@ impl RoomHost {
     /// # }
     /// ```
     pub fn command(&self, prefix: &str, name: &str, reply: impl Into<String>) -> io::Result<()> {
-        let reply = reply.into();
-        if reply.is_empty() || reply.encode_utf16().count() > 1000 {
-            return Err(invalid(
-                "La respuesta debe tener entre 1 y 1000 unidades UTF-16",
-            ));
-        }
-        self.command_with(prefix, name, move |_, _| reply.clone())
+        self.announcement().command(prefix, name, reply)
     }
 
     /// La función recibe `&Player` y `&str` y devuelve un `String` privado. El texto excluye el comando y los espacios de los extremos, pero conserva los espacios interiores. Si falta el texto, recibe `""`.
@@ -180,16 +274,7 @@ impl RoomHost {
         name: &str,
         reply: impl Fn(&Player, &str) -> String + Send + Sync + 'static,
     ) -> io::Result<()> {
-        let key = format!("{prefix}{name}");
-        if prefix.is_empty()
-            || name.is_empty()
-            || key.contains(char::is_whitespace)
-            || key.encode_utf16().count() > 140
-        {
-            return Err(invalid("Prefijo o nombre de comando inválido"));
-        }
-        self.services.register_command(key, Arc::new(reply));
-        Ok(())
+        self.announcement().command_with(prefix, name, reply)
     }
 
     /// La función recibe `&Player` y `&[&str]` y devuelve un `String` privado. Los espacios y las tabulaciones separan palabras. El comando queda fuera de la lista. Sin argumentos se recibe `[]`. Las comillas son literales.
@@ -214,10 +299,47 @@ impl RoomHost {
         name: &str,
         reply: impl Fn(&Player, &[&str]) -> String + Send + Sync + 'static,
     ) -> io::Result<()> {
-        self.command_with(prefix, name, move |player, text| {
-            let args: Vec<_> = text.split_whitespace().collect();
-            reply(player, &args)
-        })
+        self.announcement().command_args(prefix, name, reply)
+    }
+
+    /// Personaliza un anuncio privado o público para cualquiera de los tres métodos.
+    ///
+    /// ```rust
+    /// # fn main() -> std::io::Result<()> {
+    /// use hax_ad_core::{RoomConfig, Sound, Style};
+    /// let mut sala = RoomConfig::new("Prueba").local()?;
+    /// sala.announcement().color(0xFFD700).style(Style::Bold).sound(Sound::Silent)
+    ///     .command("!", "reglas", "Juega limpio")?;
+    /// sala.close()
+    /// # }
+    /// ```
+    pub fn announcement(&self) -> CommandBuilder<'_, false> {
+        CommandBuilder {
+            room: self,
+            format: ReplyFormat::default(),
+        }
+    }
+
+    /// Envía las respuestas como chat del anfitrión visible (no_player = false).
+    /// El chat admite hasta 140 unidades UTF-16 y usa la apariencia del cliente.
+    ///
+    /// ```rust
+    /// # fn main() -> std::io::Result<()> {
+    /// let mut config = hax_ad_core::RoomConfig::new("Prueba");
+    /// config.no_player = false;
+    /// let mut sala = config.local()?;
+    /// sala.message().public().command("!", "hola", "¡Hola a todos!")?;
+    /// sala.close()
+    /// # }
+    /// ```
+    pub fn message(&self) -> CommandBuilder<'_, true> {
+        CommandBuilder {
+            room: self,
+            format: ReplyFormat {
+                chat: true,
+                ..Default::default()
+            },
+        }
     }
 
     pub(super) fn reply_to_command(&mut self, id: u32, text: &str) -> io::Result<()> {
@@ -227,14 +349,25 @@ impl RoomHost {
         let text = text.trim();
         let (key, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         let reply = self.services.commands.lock().unwrap().get(key).cloned();
-        if let Some(reply) = reply {
+        if let Some((format, reply)) = reply {
             let message = reply(player, args.trim());
-            if message.is_empty() || message.encode_utf16().count() > 1000 {
+            if message.is_empty() || message.encode_utf16().count() > format.limit() {
                 self.pending.push_back(RoomEvent::CommandError(format!(
                     "Respuesta inválida para {key}"
                 )));
             } else {
-                self.send_announcement(&message, Some(id), None)?;
+                let target = (!format.public).then_some(id);
+                if format.chat {
+                    self.send_chat(&message, target)?;
+                } else {
+                    self.announce(
+                        &message,
+                        target,
+                        format.color,
+                        format.style.unwrap_or(Style::Normal),
+                        format.sound.unwrap_or(Sound::Chat),
+                    )?;
+                }
             }
         }
         Ok(())
@@ -436,8 +569,71 @@ mod command_tests {
     use super::*;
 
     #[test]
+    fn command_formats_are_independent_and_target_the_sender_by_default() -> io::Result<()> {
+        let mut config = RoomConfig::new("Formatos");
+        config.no_player = false;
+        let mut room = config.local()?;
+        room.state.players.push(serde_json::from_value(json!({
+            "id":7,"name":"Ana","team":0,"admin":false,"ping":20,"flag":"","avatar":""
+        }))?);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        room.core.commands = tx;
+        room.pending.items.clear();
+        let gold = room
+            .announcement()
+            .color(0xffcc00)
+            .style(Style::Bold)
+            .sound(Sound::Notification);
+        gold.command("!", "a", "A")?;
+        gold.command_with("!", "b", |p, _| p.name.clone())?;
+        gold.public()
+            .command_args("!", "c", |_, args| args.join("-"))?;
+        room.message().command("!", "d", "D")?;
+        room.message()
+            .public()
+            .command_with("!", "e", |_, text| text.to_owned())?;
+        room.message()
+            .command_args("!", "f", |_, args| args.join("-"))?;
+        for (text, expected, public, chat) in [
+            ("!a", "A", false, false),
+            ("!b", "Ana", false, false),
+            ("!c uno dos", "uno-dos", true, false),
+            ("!d", "D", false, true),
+            ("!e hola", "hola", true, true),
+            ("!f uno dos", "uno-dos", false, true),
+        ] {
+            room.reply_to_command(7, text)?;
+            let msg = rx.try_recv().unwrap();
+            assert_eq!(msg["text"], expected);
+            assert_eq!(msg["target"], if public { Value::Null } else { json!(7) });
+            if chat {
+                assert_eq!(msg["cmd"], "host_chat");
+                assert!(msg.get("color").is_none());
+            } else {
+                assert_eq!(msg["cmd"], "announce");
+                assert_eq!(msg["color"], 0xffcc00);
+                assert_eq!(msg["style"], Style::Bold as u8);
+                assert_eq!(msg["sound"], Sound::Notification as u8);
+            }
+        }
+        assert!(room
+            .announcement()
+            .color(0x1000000)
+            .command("!", "a", "x")
+            .is_err());
+        assert!(room.message().command("!", "d", "⚽".repeat(141)).is_err());
+        room.message()
+            .command_with("!", "larga", |_, _| "😀".repeat(71))?;
+        room.reply_to_command(7, "!larga")?;
+        assert!(rx.is_empty());
+        assert!(matches!(room.next_event()?, RoomEvent::CommandError(_)));
+        Ok(())
+    }
+
+    #[test]
     fn private_commands_match_whole_words_and_preserve_chat() -> io::Result<()> {
         let mut room = RoomConfig::new("Commands").local()?;
+        assert!(room.message().command("!", "hola", "Hola").is_err());
         room.state.players.push(serde_json::from_value(json!({
             "id":7,"name":"Ana","team":0,"admin":false,"ping":20,"flag":"","avatar":""
         }))?);

@@ -4,7 +4,7 @@ Empieza con [el ejemplo mínimo](examples/simple.rs) o modifica [el servidor con
 
 ## Comandos rápidos
 
-Registra los comandos después de abrir la sala y antes de llamar a `sala.listen()` o `sala.run(...)`. Cada jugador recibe su respuesta en privado.
+Registra los comandos después de abrir la sala y antes de llamar a `sala.listen()` o `sala.run(...)`. Por defecto, cada jugador recibe su respuesta en privado.
 
 | Método | Úsalo para | Ejemplo en el chat |
 |---|---|---|
@@ -52,12 +52,61 @@ sala.command_args("!", "test", |jugador, args| {
 
 `!test Carlos 20 Ecuador` entrega `["Carlos", "20", "Ecuador"]`. El patrón exige exactamente tres argumentos. Para argumentos opcionales usa `args.first()` o `args.get(1)`.
 
+### Color, estilo, sonido y destinatario
+
+Usa `sala.announcement()` o `sala.message()` antes de cualquiera de los tres métodos. La respuesta solo llega a quien escribió el comando, salvo que añadas `.public()`. El texto del comando sigue oculto. Los comandos anteriores conservan su anuncio privado predeterminado.
+
+```rust
+use hax_ad_core::{Sound, Style};
+
+// Anuncio privado dorado, en negrita y con notificación.
+sala.announcement()
+    .color(0xFFD700)
+    .style(Style::Bold)
+    .sound(Sound::Notification)
+    .command("!", "ayuda", "Prueba !ping o !saludar")?;
+
+// Anuncio privado sin sonido.
+sala.announcement().color(0x80DFBC).sound(Sound::Silent)
+    .command_with("!", "ping", |p, _| format!("Tu ping es de {} ms", p.ping))?;
+
+// Toda la sala recibe el saludo.
+sala.announcement().public().color(0x87CEFA)
+    .command_args("!", "saludar", |p, args| {
+        let nombre = args.first().copied().unwrap_or("todos");
+        format!("{} saluda a {nombre}", p.name)
+    })?;
+```
+
+| Opción | Valores |
+|---|---|
+| `.color(rgb)` | `0x000000` a `0xFFFFFF`. Sin este ajuste se usa el color del cliente. |
+| `.style(...)` | `Style::Normal` por defecto, `Bold`, `Italic`, `Small`, `SmallBold` o `SmallItalic`. |
+| `.sound(...)` | `Sound::Chat` por defecto, `Sound::Silent` o `Sound::Notification`. |
+| `.public()` | Difunde la respuesta a todos. Funciona con anuncios y mensajes. |
+
+Para hablar en el chat con el nombre del anfitrión, activa su jugador antes de abrir la sala. El chat usa la apariencia y el sonido del cliente. Los ajustes de color, estilo y sonido están disponibles en los anuncios.
+
+```rust
+let mut config = hax_ad_core::RoomConfig::new("Mi sala");
+config.no_player = false;
+config.player_name = "Árbitro".into();
+let mut sala = config.open()?;
+sala.message().command("!", "info", "Bienvenido a la sala")?;
+sala.message().public().command_with("!", "listo", |p, _| {
+    format!("{} está listo", p.name)
+})?;
+sala.listen()
+```
+
+Si el anfitrión está oculto, registrar un comando de chat devuelve un error. Para responder desde una sala con `no_player = true`, usa `announcement()`. El modo público permite que cualquier jugador active una respuesta para todos. Evita incluir datos privados.
+
 ### Reglas comunes
 
 - Las funciones de respuesta de `command_with` y `command_args` deben cumplir `Send + Sync + 'static`. Si necesitas usar un `String` de tu programa, captura su valor con `move`.
 - El prefijo y el nombre deben tener contenido y no pueden incluir espacios. Juntos admiten hasta 140 unidades UTF-16. Se distingue entre mayúsculas y minúsculas. `!ping2` no activa `!ping`. Registrar el mismo comando otra vez sustituye su respuesta.
 - El motor intercepta los comandos registrados antes de `filter_chat`. No los difunde ni genera otro `PlayerChat` para ellos. Los demás mensajes siguen el filtro habitual. Para acciones de administración usa `PlayerChat` y verifica los permisos.
-- Las respuestas admiten de 1 a 1000 unidades UTF-16. Si una respuesta dinámica incumple el límite, se genera `RoomEvent::CommandError`. Evita operaciones lentas dentro de la función.
+- Las respuestas deben tener contenido. Los anuncios admiten hasta 1000 unidades UTF-16 y los mensajes de chat hasta 140. Si una respuesta dinámica incumple el límite, se genera `RoomEvent::CommandError`. Evita operaciones lentas dentro de la función.
 
 ## Del primer comando al primer evento
 

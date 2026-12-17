@@ -36,7 +36,7 @@ fn webrtc_room(headless: bool) -> Result<()> {
     let mut welcomed = false;
     if headless {
         let services = Arc::new(crate::headless::Services::default());
-        services.register_command("!hola".into(), Arc::new(|_, _| "Hola".into()));
+        services.register_command("!hola".into(), Default::default(), Arc::new(|_, _| "Hola".into()));
         *services.filter.lock().unwrap() = Some(Arc::new(|_, msg| msg != "!secret"));
         host.services = Some(services);
     }

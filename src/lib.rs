@@ -6,8 +6,8 @@ mod engine;
 mod frame;
 pub mod headless;
 pub use headless::{
-    collision_flags, hb_init, input_flags, DiscPatch, DiscProperties, Player, Position, RoomConfig,
-    RoomEvent, RoomHost, Scores, Sound, Style, Team,
+    collision_flags, hb_init, input_flags, CommandBuilder, DiscPatch, DiscProperties, Player,
+    Position, RoomConfig, RoomEvent, RoomHost, Scores, Sound, Style, Team,
 };
 mod transport;
 

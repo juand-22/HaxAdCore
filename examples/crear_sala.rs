@@ -1,4 +1,4 @@
-use hax_ad_core::{RoomConfig, RoomEvent, Team};
+use hax_ad_core::{RoomConfig, RoomEvent, Sound, Style, Team};
 use std::{
     env, fs, io,
     path::Path,
@@ -51,25 +51,33 @@ fn main() -> io::Result<()> {
     if RECAPTCHA && !local {
         room.set_require_recaptcha(true)?;
     }
-    room.command(
-        "!",
-        "ayuda",
-        "!auth · !ping · !sumar <a> <b> · !marcador · Admin: !iniciar !pausa !seguir !detener",
-    )?;
-    room.command_with("!", "ping", |p, _| format!("Tu ping es de {} ms", p.ping))?;
-    room.command_args("!", "sumar", |jugador, args| {
-        let [a, b] = args else {
-            return "Uso: !sumar <a> <b>".into();
-        };
-        let (Ok(a), Ok(b)) = (a.parse::<i32>(), b.parse::<i32>()) else {
-            return "Escribe dos números enteros de 32 bits.".into();
-        };
-        format!(
-            "{}, el resultado es {}",
-            jugador.name,
-            i64::from(a) + i64::from(b)
-        )
-    })?;
+    room.announcement()
+        .color(0xffd700)
+        .style(Style::Bold)
+        .command(
+            "!",
+            "ayuda",
+            "!auth · !ping · !sumar <a> <b> · !marcador · Admin: !iniciar !pausa !seguir !detener",
+        )?;
+    room.announcement()
+        .color(0x80dfbc)
+        .sound(Sound::Silent)
+        .command_with("!", "ping", |p, _| format!("Tu ping es de {} ms", p.ping))?;
+    room.announcement()
+        .color(0x87cefa)
+        .command_args("!", "sumar", |jugador, args| {
+            let [a, b] = args else {
+                return "Uso: !sumar <a> <b>".into();
+            };
+            let (Ok(a), Ok(b)) = (a.parse::<i32>(), b.parse::<i32>()) else {
+                return "Escribe dos números enteros de 32 bits.".into();
+            };
+            format!(
+                "{}, el resultado es {}",
+                jugador.name,
+                i64::from(a) + i64::from(b)
+            )
+        })?;
     room.filter_chat(|_, text| !text.starts_with('!'));
     room.sync()?;
     println!(

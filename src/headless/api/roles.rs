@@ -9,6 +9,7 @@ pub(super) struct Roles {
 
 #[derive(Default)]
 struct Role {
+    admin: Option<bool>,
     parent: Option<String>,
     prefix: String,
     color: Option<u32>,
@@ -20,11 +21,19 @@ struct Role {
 #[must_use = "termina el registro con .permissions(...)"]
 pub struct RoleBuilder<'a> {
     services: &'a Services,
+    room: Option<&'a RoomHost>,
     name: String,
     role: Role,
 }
 
 impl RoleBuilder<'_> {
+    /// Al asignar el rol, concede o retira la administración de HaxBall.
+    /// No se hereda. Al quitar un rol con admin activo se retira la administración.
+    pub fn admin(mut self, enabled: bool) -> Self {
+        self.role.admin = Some(enabled);
+        self
+    }
+
     /// Hereda los permisos de un rol registrado, sin copiar su insignia ni su estilo.
     /// Define el rol base antes del derivado. Se admiten cadenas sin ciclos.
     ///
@@ -99,6 +108,15 @@ impl RoleBuilder<'_> {
                 .ok_or_else(|| invalid(&format!("Rol base no registrado: {name}")))?;
             ancestor = parent.parent.as_deref();
         }
+        if let (Some(room), Some(old)) = (self.room, roles.definitions.get(&self.name)) {
+            if old.admin != self.role.admin {
+                for (&id, name) in &roles.players {
+                    if name == &self.name {
+                        room.apply_role_admin(id, old.admin, self.role.admin)?;
+                    }
+                }
+            }
+        }
         roles.definitions.insert(self.name, self.role);
         Ok(())
     }
@@ -112,15 +130,25 @@ impl Services {
     pub(crate) fn role(&self, name: &str) -> RoleBuilder<'_> {
         RoleBuilder {
             services: self,
+            room: None,
             name: name.to_owned(),
             role: Role::default(),
         }
     }
 
-    pub(crate) fn assign_role(&self, id: u32, role: &str) -> io::Result<()> {
+    pub(crate) fn assign_role(
+        &self,
+        room: Option<&RoomHost>,
+        id: u32,
+        role: &str,
+    ) -> io::Result<()> {
         let mut roles = self.roles.lock().unwrap();
-        if !roles.definitions.contains_key(role) {
-            return Err(invalid("El rol no está registrado"));
+        let next = roles
+            .definitions
+            .get(role)
+            .ok_or_else(|| invalid("El rol no está registrado"))?;
+        if let Some(room) = room {
+            room.apply_role_admin(id, roles.player_admin(id), next.admin)?;
         }
         roles.players.insert(id, role.to_owned());
         Ok(())
@@ -146,14 +174,30 @@ impl Services {
     }
 }
 
+impl Roles {
+    fn player_admin(&self, id: u32) -> Option<bool> {
+        self.definitions.get(self.players.get(&id)?)?.admin
+    }
+}
+
 impl RoomHost {
-    /// Define un rol en esta sala. No concede administración nativa.
+    fn apply_role_admin(&self, id: u32, old: Option<bool>, next: Option<bool>) -> io::Result<()> {
+        // El anfitrión es inmutable. El roster puede estar atrasado respecto a la cola.
+        if id != 0 {
+            if let Some(enabled) = next.or_else(|| (old == Some(true)).then_some(false)) {
+                self.set_player_admin(id, enabled)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Define un rol en esta sala. Usa `.admin(true)` para conceder administración nativa.
     ///
     /// ```rust
     /// # fn main() -> std::io::Result<()> {
     /// use hax_ad_core::{RoomConfig, Style};
     /// let mut sala = RoomConfig::new("Roles").local()?;
-    /// sala.role("owner").setprefix("[OWNER]").color(0xffd700)
+    /// sala.role("owner").admin(true).setprefix("[OWNER]").color(0xffd700)
     ///     .style(Style::Bold).permissions(["*"])?;
     /// sala.role("mod").setprefix("[MOD]").permissions(["pausa", "seguir"])?;
     /// sala.command("pausa").requires_role(true).run(|s, _, _| s.pause_game(true))?;
@@ -161,7 +205,10 @@ impl RoomHost {
     /// # }
     /// ```
     pub fn role(&self, name: &str) -> RoleBuilder<'_> {
-        self.services.role(name)
+        RoleBuilder {
+            room: Some(self),
+            ..self.services.role(name)
+        }
     }
 
     /// Asigna un único rol hasta que el jugador salga. Comprueba su auth antes de asignarlo.
@@ -169,11 +216,15 @@ impl RoomHost {
         if self.get_player(id).is_none() {
             return Err(invalid("El jugador no está en la sala"));
         }
-        self.services.assign_role(id, role)
+        self.services.assign_role(Some(self), id, role)
     }
 
-    pub fn clear_player_role(&self, id: u32) {
-        self.services.clear_role(id);
+    /// Retira el rol y la administración concedida mediante el rol.
+    pub fn clear_player_role(&self, id: u32) -> io::Result<()> {
+        let mut roles = self.services.roles.lock().unwrap();
+        self.apply_role_admin(id, roles.player_admin(id), None)?;
+        roles.players.remove(&id);
+        Ok(())
     }
 
     pub fn get_player_role(&self, id: u32) -> Option<String> {
@@ -203,6 +254,44 @@ impl RoomHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_admin_follows_direct_role_changes() -> io::Result<()> {
+        let mut room = RoomConfig::new("Admin").local()?;
+        room.state.players.push(serde_json::from_value(json!({
+            "id":7,"name":"Ana","team":0,"admin":false,"ping":20,"flag":"","avatar":""
+        }))?);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        room.core.commands = tx;
+        let check = |value: bool| {
+            assert_eq!(
+                rx.try_recv().unwrap(),
+                json!({"cmd":"admin","id":7,"value":value})
+            )
+        };
+        room.role("owner").admin(true).permission("*")?;
+        room.role("child").inherits("owner").permissions([])?;
+        room.role("mod").admin(false).permission("kick")?;
+        room.set_player_role(7, "child")?;
+        assert!(room.has_permission(7, "kick"));
+        assert!(rx.is_empty());
+        room.set_player_role(7, "mod")?;
+        check(false);
+        room.set_player_role(7, "owner")?;
+        check(true);
+        room.set_player_role(7, "child")?;
+        check(false);
+        room.role("child").admin(true).permissions([])?;
+        check(true);
+        room.role("child").admin(false).permissions([])?;
+        check(false);
+        room.set_player_role(7, "owner")?;
+        check(true);
+        room.clear_player_role(7)?;
+        check(false);
+        assert!(rx.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn inherited_permissions_are_live_and_keep_the_child_badge() -> io::Result<()> {
@@ -339,7 +428,7 @@ mod tests {
         check(&mut room, "::ambos", "announce")?;
         room.set_player_role(7, "vip")?;
         check(&mut room, "::pausa", "announce")?;
-        room.clear_player_role(7);
+        room.clear_player_role(7)?;
         assert_eq!(room.get_player_role(7), None);
         room.state.players[0].admin = true;
         check(&mut room, "/kick 9", "announce")?;
@@ -386,7 +475,7 @@ mod tests {
                 Style::Italic as u8
             ))
         );
-        room.clear_player_role(0);
+        room.clear_player_role(0)?;
         assert!(room.services.role_chat(0, "Ana", "Hola").is_none());
         room.close()
     }

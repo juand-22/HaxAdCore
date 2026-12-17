@@ -173,7 +173,7 @@ const ADMINS: &[&str] = &["TU_IDENTIFICADOR"];
 const MODERADORES: &[&str] = &["AUTH_DEL_MOD"];
 ```
 
-Deja `ADMIN_AL_PRIMERO` en `false` si juegas con desconocidos. Al activarlo, el primer jugador obtiene permisos cuando falta un administrador.
+Deja `ADMIN_AL_PRIMERO` en `false` si juegas con desconocidos. Al activarlo, el primer jugador sin rol obtiene administración cuando falta un administrador.
 
 En el ejemplo completo todos pueden usar `!ayuda`, `!ping`, `!players`, `!sumar`, `!auth` y `!marcador`. `ADMINS` asigna el rol `owner` y administración nativa. `MODERADORES` asigna `mod` con acceso a `!pausa`, `!seguir` y `!kick`. Solo `owner` puede usar `!iniciar` y `!detener`. Consulta [Roles, permisos y prefijos de chat](API.md#roles-permisos-y-prefijos-de-chat).
 
@@ -273,12 +273,14 @@ fn main() -> std::io::Result<()> {
     sala.set_prefix("!")?;
 
     sala.role("owner")
+        .admin(true)
         .setprefix("[OWNER]")
         .color(0xFFD700)
         .style(Style::Bold)
         .permissions(["*"])?;
 
     sala.role("mod")
+        .admin(false)
         .setprefix("[MOD]")
         .color(0x80DFBC)
         .style(Style::Bold)
@@ -313,12 +315,15 @@ Sustituye los valores `AUTH_DEL_...` por identificadores verificados. Puedes con
 | Operación | Comportamiento |
 |---|---|
 | `.permissions(["pausa", "seguir"])` | Usa nombres exactos sin el prefijo de comando. `.permission("pausa")` registra un permiso. |
+| `.admin(true)` / `.admin(false)` | Concede o retira la administración del juego al asignar el rol. Este ajuste no se hereda. |
 | `.permissions(["*"])` | Permite cualquier comando protegido por rol. No concede administración nativa. |
 | `.requires_role(true)` | Comprueba el permiso antes de ejecutar la función. La denegación se comunica en privado. También se acepta `.requiere_role(true)`. |
 | Sin restricción o con `.requires_role(false)` | Cualquiera puede ejecutar el comando, salvo que se especifique `.admin_only()`. Al combinar ambos requisitos hay que cumplir los dos. |
 | `sala.set_player_role(id, "mod")?` | Asigna o sustituye el único rol de ese jugador en esta sala. El rol se elimina al salir. Vuelve a asignarlo al reconectar mediante `PlayerJoin`. |
 | `sala.get_player_role(id)` / `sala.has_permission(id, "pausa")` | Consulta el rol o sus permisos. El permiso de rol es independiente del acceso a comandos abiertos. |
-| `sala.clear_player_role(id)` | Quita tanto la insignia como los permisos del rol. |
+| `sala.clear_player_role(id)?` | Quita la insignia, los permisos y la administración concedida por el rol. Devuelve `io::Result<()>`. |
+
+Si omites `.admin(...)`, se respeta la administración manual, salvo al sustituir un rol con `.admin(true)`, que pierde su privilegio al cambiar a un rol sin admin. Si cambias el ajuste al redefinir un rol, se aplica a sus miembros actuales. El anfitrión (ID 0) conserva su administración. Puedes modificar el estado después con `sala.set_player_admin(id, true)?`.
 
 `sala.set_prefix("!")` controla cómo se escriben los comandos. `.setprefix("[MOD]")` configura el texto **antes del nombre** en el chat, por ejemplo **[MOD] Juan: Hola**. También puedes usar `.setprefix("[MOD]".color(0x00FF00).style(Style::Bold))` importando `MessageExt`. La insignia admite hasta 100 unidades UTF-16. Si se omite, los mensajes conservan el chat normal.
 

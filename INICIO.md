@@ -49,7 +49,7 @@ const ADMINS: &[&str] = &["TU_IDENTIFICADOR"];
 const MODERADORES: &[&str] = &["AUTH_DEL_MOD"];
 ```
 
-Deja `ADMIN_AL_PRIMERO` en `false` si juegas con desconocidos. Al activarlo, el primer jugador obtiene permisos cuando falta un administrador.
+Deja `ADMIN_AL_PRIMERO` en `false` si juegas con desconocidos. Al activarlo, el primer jugador sin rol obtiene administración cuando falta un administrador.
 
 En el ejemplo completo todos pueden usar `!ayuda`, `!ping`, `!players`, `!sumar`, `!auth` y `!marcador`. `ADMINS` asigna el rol `owner` y administración nativa. `MODERADORES` asigna `mod` con acceso a `!pausa`, `!seguir` y `!kick`. Solo `owner` puede usar `!iniciar` y `!detener`. Consulta [Roles, permisos y prefijos de chat](API.md#roles-permisos-y-prefijos-de-chat).
 

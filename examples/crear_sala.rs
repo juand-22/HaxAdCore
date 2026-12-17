@@ -62,6 +62,7 @@ fn main() -> io::Result<()> {
             .sound(Sound::Silent),
     )?;
     room.role("owner")
+        .admin(true)
         .setprefix("[OWNER]")
         .color(0xffd700)
         .style(Style::Bold)
@@ -70,6 +71,7 @@ fn main() -> io::Result<()> {
         .setprefix("[HELPER]")
         .permissions(["pausa", "seguir"])?;
     room.role("mod")
+        .admin(false)
         .inherits("helper")
         .setprefix("[MOD]")
         .color(0x80dfbc)
@@ -184,8 +186,7 @@ fn main() -> io::Result<()> {
                     r.set_player_role(p.id, "owner")?;
                 } else if p.auth.as_deref().is_some_and(|a| MODERADORES.contains(&a)) {
                     r.set_player_role(p.id, "mod")?;
-                }
-                if owner || (ADMIN_AL_PRIMERO && !r.get_player_list().iter().any(|p| p.admin)) {
+                } else if ADMIN_AL_PRIMERO && !r.get_player_list().iter().any(|p| p.admin) {
                     r.set_player_admin(p.id, true)?;
                 }
                 if EQUIPOS_AUTOMATICOS {
@@ -210,7 +211,11 @@ fn main() -> io::Result<()> {
             }
             RoomEvent::PlayerLeave(_) => {
                 if ADMIN_AL_PRIMERO && !r.get_player_list().iter().any(|p| p.admin) {
-                    if let Some(first) = r.get_player_list().first() {
+                    if let Some(first) = r
+                        .get_player_list()
+                        .iter()
+                        .find(|p| r.get_player_role(p.id).is_none())
+                    {
                         r.set_player_admin(first.id, true)?;
                     }
                 }

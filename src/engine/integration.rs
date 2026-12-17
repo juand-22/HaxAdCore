@@ -40,7 +40,7 @@ fn webrtc_room(headless: bool) -> Result<()> {
         services.register_command("!hola".into(), "hola".into(), Default::default(), Arc::new(|_, _, _| Ok(vec!["Hola".into()])));
         services.role("mod").setprefix("[MOD]").color(0x00ff00)
             .style(crate::Style::Bold).permissions(["hola"])?;
-        services.assign_role(1, "mod")?;
+        services.assign_role(None, 1, "mod")?;
         *services.filter.lock().unwrap() = Some(Arc::new(|_, msg| msg != "!secret"));
         host.services = Some(services);
     }

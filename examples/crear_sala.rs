@@ -55,16 +55,26 @@ fn main() -> io::Result<()> {
         room.set_require_recaptcha(true)?;
     }
     room.set_prefix(PREFIJO)?;
+    room.set_no_permission_message(
+        "No tienes permiso para este comando."
+            .color(0xff5555)
+            .style(Style::Bold)
+            .sound(Sound::Silent),
+    )?;
     room.role("owner")
         .setprefix("[OWNER]")
         .color(0xffd700)
         .style(Style::Bold)
         .permissions(["*"])?;
+    room.role("helper")
+        .setprefix("[HELPER]")
+        .permissions(["pausa", "seguir"])?;
     room.role("mod")
+        .inherits("helper")
         .setprefix("[MOD]")
         .color(0x80dfbc)
         .style(Style::Bold)
-        .permissions(["pausa", "seguir", "kick"])?;
+        .permissions(["kick"])?;
     room.command("ayuda")
         .color(0xffd700)
         .style(Style::Bold)

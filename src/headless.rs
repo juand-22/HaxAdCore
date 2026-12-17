@@ -167,6 +167,7 @@ impl EventQueue {
 pub struct RoomHost {
     core: HaxAdCore,
     command_prefix: String,
+    no_permission_message: CommandMessage,
     message_prefix: String,
     services: std::sync::Arc<Services>,
     state: State,
@@ -214,6 +215,7 @@ impl RoomHost {
         let mut room = Self {
             core,
             command_prefix: "!".into(),
+            no_permission_message: "No tienes permisos para este comando.".into(),
             message_prefix: match c.player_name.trim() {
                 "" => "Servidor: ".into(),
                 "Host" if c.no_player => "Servidor: ".into(),

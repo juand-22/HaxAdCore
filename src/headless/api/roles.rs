@@ -9,6 +9,7 @@ pub(super) struct Roles {
 
 #[derive(Default)]
 struct Role {
+    parent: Option<String>,
     prefix: String,
     color: Option<u32>,
     style: Option<Style>,
@@ -24,6 +25,23 @@ pub struct RoleBuilder<'a> {
 }
 
 impl RoleBuilder<'_> {
+    /// Hereda los permisos de un rol registrado, sin copiar su insignia ni su estilo.
+    /// Define el rol base antes del derivado. Se admiten cadenas sin ciclos.
+    ///
+    /// ```rust
+    /// # fn main() -> std::io::Result<()> {
+    /// let mut sala = hax_ad_core::RoomConfig::new("Roles").local()?;
+    /// sala.role("vip").permissions(["avatar", "color"])?;
+    /// sala.role("helper").inherits("vip").setprefix("[HELPER]")
+    ///     .permissions(["pausa", "seguir"])?;
+    /// sala.close()
+    /// # }
+    /// ```
+    pub fn inherits(mut self, parent: &str) -> Self {
+        self.role.parent = Some(parent.to_owned());
+        self
+    }
+
     /// Insignia opcional antes del nombre. Acepta texto o texto con [MessageExt].
     pub fn setprefix(mut self, prefix: impl Into<CommandMessage>) -> Self {
         let prefix = prefix.into();
@@ -68,12 +86,20 @@ impl RoleBuilder<'_> {
             }
             self.role.permissions.insert(name.to_owned());
         }
-        self.services
-            .roles
-            .lock()
-            .unwrap()
-            .definitions
-            .insert(self.name, self.role);
+        let mut roles = self.services.roles.lock().unwrap();
+        // Validate the entire chain before replacing a role used by current players.
+        let mut ancestor = self.role.parent.as_deref();
+        while let Some(name) = ancestor {
+            if name == self.name {
+                return Err(invalid("La herencia de roles formaría un ciclo"));
+            }
+            let parent = roles
+                .definitions
+                .get(name)
+                .ok_or_else(|| invalid(&format!("Rol base no registrado: {name}")))?;
+            ancestor = parent.parent.as_deref();
+        }
+        roles.definitions.insert(self.name, self.role);
         Ok(())
     }
 
@@ -163,17 +189,105 @@ impl RoomHost {
     /// Consulta los permisos del rol, independientemente de si el comando es público.
     pub fn has_permission(&self, id: u32, command: &str) -> bool {
         let roles = self.services.roles.lock().unwrap();
-        roles
-            .players
-            .get(&id)
-            .and_then(|name| roles.definitions.get(name))
-            .is_some_and(|r| r.permissions.contains("*") || r.permissions.contains(command))
+        let mut name = roles.players.get(&id);
+        while let Some(role) = name.and_then(|n| roles.definitions.get(n)) {
+            if role.permissions.contains("*") || role.permissions.contains(command) {
+                return true;
+            }
+            name = role.parent.as_ref();
+        }
+        false
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_permissions_are_live_and_keep_the_child_badge() -> io::Result<()> {
+        let mut config = RoomConfig::new("Roles");
+        config.no_player = false;
+        let mut room = config.local()?;
+        assert!(room.role("helper").inherits("vip").permissions([]).is_err());
+        assert!(room.role("vip").inherits("vip").permissions([]).is_err());
+        room.role("vip").setprefix("[VIP]").permission("color")?;
+        room.role("helper")
+            .inherits("vip")
+            .setprefix("[HELPER]")
+            .color(0xabc123)
+            .permission("pausa")?;
+        room.role("mod").inherits("helper").permission("kick")?;
+        room.set_player_role(0, "vip")?;
+        assert!(!room.has_permission(0, "pausa"));
+        room.set_player_role(0, "helper")?;
+        assert!(room.has_permission(0, "color") && room.has_permission(0, "pausa"));
+        assert!(!room.has_permission(0, "kick"));
+        assert_eq!(
+            room.services.role_chat(0, "Ana", "Hola"),
+            Some(("[HELPER]\u{2063} Ana: Hola".into(), 0xabc123, 0))
+        );
+        room.set_player_role(0, "mod")?;
+        assert!(room.has_permission(0, "color"));
+        assert!(room.services.role_chat(0, "Ana", "Hola").is_none());
+        assert!(room.role("vip").inherits("mod").permission("*").is_err());
+        assert!(!room.has_permission(0, "iniciar"));
+        room.role("vip").permission("*")?;
+        assert!(room.has_permission(0, "iniciar"));
+        room.role("vip").permissions([])?;
+        assert!(!room.has_permission(0, "iniciar") && !room.has_permission(0, "color"));
+        assert!(room.has_permission(0, "pausa") && room.has_permission(0, "kick"));
+        room.close()
+    }
+
+    #[test]
+    fn custom_denial_is_private_and_inherited_commands_execute() -> io::Result<()> {
+        let mut room = RoomConfig::new("Permisos").local()?;
+        room.state.players.push(serde_json::from_value(json!({
+            "id":7,"name":"Ana","team":0,"admin":false,"ping":20,"flag":"","avatar":""
+        }))?);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        room.core.commands = tx;
+        room.role("vip").permission("color")?;
+        room.role("helper").inherits("vip").permission("pausa")?;
+        room.command("color")
+            .public()
+            .requires_role(true)
+            .reply("OK")?;
+        room.command("parar")
+            .public()
+            .admin_only()
+            .run(|s, _, _| s.stop_game())?;
+        room.set_no_permission_message(
+            "Solo personal"
+                .color(0xff0000)
+                .style(Style::Bold)
+                .sound(Sound::Silent),
+        )?;
+        assert!(room.set_no_permission_message(" ").is_err());
+        assert!(room.set_no_permission_message("x".repeat(1001)).is_err());
+        assert!(room
+            .set_no_permission_message("x".color(0x1000000))
+            .is_err());
+        for key in ["!color", "!parar"] {
+            room.reply_to_command(7, key)?;
+            assert_eq!(
+                rx.try_recv().unwrap(),
+                json!({"cmd":"announce","target":7,
+                "text":"Solo personal","color":0xff0000,"style":1,"sound":0})
+            );
+            assert!(rx.is_empty());
+        }
+        room.set_player_role(7, "helper")?;
+        room.reply_to_command(7, "!color")?;
+        let reply = rx.try_recv().unwrap();
+        assert_eq!(reply["text"], "OK");
+        assert!(reply["target"].is_null());
+        room.set_no_permission_message("Sin acceso")?;
+        room.reply_to_command(7, "!parar")?;
+        assert_eq!(rx.try_recv().unwrap()["text"], "Sin acceso");
+        Ok(())
+    }
 
     #[test]
     fn permissions_are_checked_before_actions_and_follow_role_changes() -> io::Result<()> {

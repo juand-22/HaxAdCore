@@ -149,6 +149,40 @@ Sustituye los valores `AUTH_DEL_...` por identificadores verificados. Puedes con
 
 Los mensajes con insignia viajan como un anuncio. HaxNative actualizado aplica el formato solo a la insignia. Otros clientes pueden aplicarlo a toda la línea. El anfitrión recibe el texto original en `PlayerChat` y el anuncio en `Announcement`. Los comandos registrados y el chat que bloquea `filter_chat` no se publican con prefijo.
 
+### Heredar permisos y personalizar el aviso de acceso denegado
+
+Define primero el rol base. Cada rol puede heredar de otro mediante `.inherits("nombre")`. Solo se heredan los permisos. El prefijo, el color y el estilo del chat son propios de cada rol.
+
+```rust
+use hax_ad_core::{MessageExt, Sound, Style};
+
+sala.set_no_permission_message(
+    "No tienes permiso para usar este comando."
+        .color(0xFF5555)
+        .style(Style::Bold)
+        .sound(Sound::Silent),
+)?;
+
+sala.role("vip").setprefix("[VIP]").color(0xFFD700)
+    .permissions(["color", "avatar"])?;
+
+sala.role("helper").inherits("vip").setprefix("[HELPER]").color(0x55CCFF)
+    .permissions(["pausa", "seguir"])?;
+
+sala.role("mod").inherits("helper").setprefix("[MOD]")
+    .permissions(["kick"])?;
+```
+
+| Rol | Permisos efectivos |
+|---|---|
+| `vip` | `color`, `avatar` |
+| `helper` | `color`, `avatar`, `pausa`, `seguir` |
+| `mod` | `color`, `avatar`, `pausa`, `seguir`, `kick` |
+
+Los permisos corresponden a comandos registrados con `.requires_role(true)`. La lista de permisos por sí sola no crea los comandos. Usa `.permissions([])` para heredar sin añadir permisos. El comodín `*` también se hereda. Los cambios en el rol base se aplican a los jugadores conectados. Si el rol base no existe o la relación formaría un ciclo, el registro devuelve un error y mantiene la definición anterior.
+
+El aviso se aplica a `.requires_role(true)` y `.admin_only()`. Siempre se envía como anuncio privado, incluso con `.public()`. Para usar texto sencillo basta con `sala.set_no_permission_message("Acceso denegado")?;`. Sin configuración se mantiene el mensaje original.
+
 ### Expulsar por ID
 
 ```rust

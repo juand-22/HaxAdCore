@@ -491,6 +491,30 @@ impl RoomHost {
         }
     }
 
+    /// Personaliza el aviso privado de `admin_only` y `requires_role` para toda la sala.
+    /// Acepta texto o un mensaje con color, estilo y sonido.
+    ///
+    /// ```rust
+    /// # fn main() -> std::io::Result<()> {
+    /// use hax_ad_core::{RoomConfig, MessageExt, Style, Sound};
+    /// let mut sala = RoomConfig::new("Prueba").local()?;
+    /// sala.set_no_permission_message("Acceso denegado".color(0xff5555)
+    ///     .style(Style::Bold).sound(Sound::Silent))?;
+    /// sala.close()
+    /// # }
+    /// ```
+    pub fn set_no_permission_message(
+        &mut self,
+        message: impl Into<CommandMessage>,
+    ) -> io::Result<()> {
+        let message = message.into();
+        if message.text.trim().is_empty() || !message.valid(self, ReplyFormat::default()) {
+            return Err(invalid("Mensaje de permisos inválido"));
+        }
+        self.no_permission_message = message;
+        Ok(())
+    }
+
     pub(super) fn reply_to_command(&mut self, id: u32, text: &str) -> io::Result<()> {
         let Some(player) = self.get_player(id) else {
             return Ok(());
@@ -502,10 +526,13 @@ impl RoomHost {
             if (format.admin_only && !player.admin)
                 || (format.requires_role && !self.has_permission(id, &name))
             {
-                return self.send_announcement(
-                    "No tienes permisos para este comando.",
+                let denial = &self.no_permission_message;
+                return self.announce(
+                    &denial.text,
                     Some(id),
-                    None,
+                    denial.color,
+                    denial.style.unwrap_or(Style::Normal),
+                    denial.sound.unwrap_or(Sound::Chat),
                 );
             }
             let messages = match reply(self, player, args.trim()) {

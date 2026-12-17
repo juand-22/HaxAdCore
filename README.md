@@ -1,10 +1,89 @@
-# HaxAdCore 0.3.0
+# HaxAdCore
 
-Biblioteca Rust independiente para consultar salas, conectar por WebRTC, simular partidas a 60 Hz y grabar o reproducir archivos HBR2. Incluye el transporte adaptado en `vendor/webrtc`, los mapas y las pruebas de referencia. No necesita Hax Native, Node.js, WebView2, una ventana ni una GPU.
+**Crea salas de HaxBall en Rust, programa sus reglas y conecta tu propio cliente por WebRTC.** La versión 0.3.0 incluye simulación a 60 Hz, estadios, grabación y reproducción HBR2. Funciona sin Node.js, WebView2 ni interfaz gráfica.
 
-## Crear una sala con Rust
+[Instalación](#instalación) · [Prueba local](#prueba-local) · [Sala online](#sala-online) · [Ejemplos](#ejemplos-del-repositorio) · [Configuración](#configuración) · [Métodos](#métodos-de-roomhost) · [Eventos](#eventos) · [Cliente](#cliente-y-directorio) · [Problemas frecuentes](#problemas-frecuentes)
 
-El ejemplo mínimo está en [examples/simple.rs](examples/simple.rs). Una vez cargado el token en el entorno, este programa abre una sala y muestra su enlace.
+| Quiero… | Por dónde empezar |
+|---|---|
+| Crear y administrar una sala | Usa `RoomConfig` para abrirla y `RoomHost` para controlarla. |
+| Añadir comandos o automatizar equipos | Procesa `RoomEvent` con `sala.run(...)` o adapta [crear_sala.rs](examples/crear_sala.rs). |
+| Consultar salas, jugar o reproducir una partida | Usa `directory` y `HaxAdCore` desde tu aplicación. |
+
+## Instalación
+
+Instala [Rust estable con Cargo](https://rustup.rs/) y [Git](https://git-scm.com/downloads). En Windows con la cadena MSVC, instala las herramientas de compilación de Visual Studio con **Desarrollo para el escritorio con C++** y el SDK de Windows. Abre una terminal nueva y comprueba que funcionan.
+
+```sh
+rustc --version
+cargo --version
+git --version
+```
+
+### Desde GitHub
+
+Si ya tienes un proyecto de Rust, abre su carpeta. Para crear uno desde cero, ejecuta estos comandos.
+
+```sh
+cargo new mi_sala
+cd mi_sala
+```
+
+En `Cargo.toml`, añade la línea de `hax_ad_core` debajo de `[dependencies]`. Si la sección ya existe, conserva una sola cabecera.
+
+```toml
+[dependencies]
+hax_ad_core = { package = "HaxAdCore", git = "https://github.com/juand-22/HaxAdCore.git", rev = "3bda1051f57e52cd8ea4baab297cc8f3856ab1ad" }
+```
+
+`HaxAdCore` es el nombre del paquete y `hax_ad_core` es el nombre que importas en Rust. Cargo descarga el código y su dependencia local `vendor/webrtc` al compilar. La primera compilación requiere Internet y puede tardar varios minutos.
+
+La opción `rev` fija la revisión probada. Para seguir la rama principal, sustituye `rev = "..."` por `branch = "main"` y ejecuta `cargo update -p HaxAdCore` cuando quieras actualizar. Guarda el archivo `Cargo.lock` de tu aplicación para reproducir la compilación.
+
+### Desde una copia local
+
+Si vas a modificar la biblioteca, clónala junto a tu proyecto. Desde la carpeta `mi_sala`, ejecuta lo siguiente.
+
+```sh
+git clone https://github.com/juand-22/HaxAdCore.git ../HaxAdCore
+```
+
+Sustituye la dependencia de GitHub por esta línea bajo `[dependencies]`. La ruta se resuelve desde el archivo `Cargo.toml` de tu aplicación.
+
+```toml
+hax_ad_core = { package = "HaxAdCore", path = "../HaxAdCore" }
+```
+
+## Prueba local
+
+Reemplaza el contenido de `mi_sala/src/main.rs` con este programa. El modo local permite probar la simulación sin token ni jugadores externos.
+
+```rust
+use hax_ad_core::RoomConfig;
+
+fn main() -> std::io::Result<()> {
+    let mut sala = RoomConfig::new("Entrenamiento").local()?;
+    sala.set_default_stadium("Big")?;
+    sala.set_score_limit(5)?;
+    sala.start_game()?;
+    sala.sync()?;
+    println!("{} · {} goles", sala.stadium(), sala.score_limit());
+    sala.stop_game()?;
+    sala.close()
+}
+```
+
+Desde `mi_sala`, ejecuta el programa.
+
+```sh
+cargo run --release
+```
+
+Deberías ver **Big · 5 goles**. El programa termina por sí solo. Este modo no genera un enlace.
+
+## Sala online
+
+Reemplaza el contenido de `src/main.rs` por este ejemplo. El anfitrión espera conexiones y muestra el enlace al abrir la sala.
 
 ```rust
 use hax_ad_core::RoomConfig;
@@ -18,30 +97,232 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-El programa mínimo espera tus reglas de juego. Para equipos automáticos y comandos utiliza [crear_sala.rs](examples/crear_sala.rs). Consulta [la guía de métodos y eventos](API.md) para añadir comandos, grabar y controlar las físicas.
-
-Sigue la [guía de inicio](INICIO.md) para editar las reglas en Rust, probar la partida sin red y abrir la sala online con tu token.
-
-## Probar sin red
-
-Desde esta carpeta, con Rust estable y las herramientas de compilación del sistema, ejecuta los siguientes comandos. Cargo descarga las dependencias que falten en la primera compilación.
+Genera un [token de anfitrión](https://www.haxball.com/headlesstoken). En PowerShell, desde tu proyecto, usa este bloque para introducirlo sin mostrarlo en pantalla y retirarlo del entorno al terminar.
 
 ```powershell
-cargo run --release --locked --example sandbox
-cargo test --release --locked
-cargo doc --no-deps --open
+$env:HAXBALL_TOKEN = [System.Net.NetworkCredential]::new("", (Read-Host "Token" -AsSecureString)).Password
+try {
+    cargo run --release
+} finally {
+    Remove-Item Env:HAXBALL_TOKEN -ErrorAction SilentlyContinue
+}
 ```
 
-El ejemplo abre una partida local con dos jugadores, comprueba el desplazamiento del jugador local y abandona la partida. La prueba de WebRTC local emplea dos participantes en el mismo equipo de cómputo. Las pruebas de salas públicas están desactivadas por defecto.
+En Bash puedes usar lo siguiente.
 
-## Usar desde otra aplicación
-
-Coloca las dos carpetas al mismo nivel. Añade esta dependencia al archivo Cargo.toml de tu aplicación.
-
-```toml
-[dependencies]
-hax_ad_core = { package = "HaxAdCore", path = "../HaxAdCore" }
+```bash
+read -rs -p "Token: " token
+echo
+HAXBALL_TOKEN="$token" cargo run --release
+unset token
 ```
+
+Comparte únicamente el enlace de la sala. Mantén el proceso abierto y usa Ctrl+C para terminarlo. Por defecto, la sala queda fuera del directorio. Cualquiera con el enlace puede entrar si no hay contraseña. Para mostrarla en el directorio encadena `.public(true)` antes de `.open()?`.
+
+El ejemplo mínimo espera órdenes de juego. Para asignar equipos y empezar automáticamente, usa el ejemplo completo de la siguiente sección.
+
+## Ejemplos del repositorio
+
+Los comandos `--example` se ejecutan desde la carpeta de la biblioteca. Si ya la clonaste, entra en esa carpeta y omite la descarga.
+
+```sh
+git clone https://github.com/juand-22/HaxAdCore.git
+cd HaxAdCore
+cargo run --locked --release --example crear_sala -- --local
+```
+
+| Ejemplo | Qué hace |
+|---|---|
+| [simple](examples/simple.rs) | Abre una sala online con 12 plazas y muestra el enlace. |
+| [crear_sala](examples/crear_sala.rs) | Incluye bienvenida, equipos automáticos, permisos, comandos y grabación opcional. Con `--local` inicia y detiene una partida de prueba. |
+| [room](examples/room.rs) | Muestra cómo manejar eventos de sala en Rust. |
+| [sandbox](examples/sandbox.rs) | Prueba el movimiento con dos jugadores locales. |
+
+Para abrir el ejemplo completo online, usa el bloque de PowerShell de [Sala online](#sala-online) desde la carpeta de la biblioteca y sustituye la línea de Cargo por `cargo run --locked --release --example crear_sala`.
+
+### Reglas del ejemplo completo
+
+Edita las constantes al principio de [crear_sala.rs](examples/crear_sala.rs) y vuelve a ejecutar Cargo. El ejemplo lee la contraseña opcional de `HAXBALL_PASSWORD`. En tu propio programa debes asignarla a `config.password` o usar `.password(...)`.
+
+```rust
+const NOMBRE: &str = "Mi sala de HaxBall";
+const JUGADORES: u8 = 16;
+const PUBLICA: bool = false;
+const ESTADIO: &str = "Big";
+const GOLES: u16 = 5;
+const MINUTOS: u16 = 0;
+```
+
+- `BIENVENIDA` admite `{nombre}` para saludar a cada jugador. Usa una cadena vacía para desactivar el saludo.
+- `EQUIPOS_AUTOMATICOS` equilibra los equipos al entrar e inicia la partida cuando ambos tienen jugadores.
+- `RECAPTCHA` solicita verificación en línea. `GRABAR` guarda las partidas terminadas en la carpeta `repeticiones`.
+- Para ser administrador escribe **!auth** en tu sala. Si tienes identidad verificada, copia el identificador que recibes en privado y edita la constante en Rust. Guarda y vuelve a ejecutar el ejemplo.
+
+```rust
+const ADMINS: &[&str] = &["TU_IDENTIFICADOR"];
+```
+
+Deja `ADMIN_AL_PRIMERO` en `false` si juegas con desconocidos. Al activarlo, el primer jugador obtiene permisos cuando falta un administrador.
+
+Todos pueden usar **!ayuda**, **!auth** y **!marcador**. Los administradores también pueden usar **!iniciar**, **!pausa**, **!seguir** y **!detener**.
+
+## Comandos y eventos en Rust
+
+El siguiente programa completo oculta los comandos del chat público y permite que un jugador entre al equipo rojo. Para iniciar el partido con `!iniciar`, el jugador debe tener permisos de administrador.
+
+```rust
+use hax_ad_core::{RoomConfig, RoomEvent, Team};
+
+fn main() -> std::io::Result<()> {
+    let mut sala = RoomConfig::new("Entrenamiento").players(10).open()?;
+    sala.set_default_stadium("Big")?;
+    sala.set_score_limit(5)?;
+    sala.set_time_limit(0)?;
+    sala.filter_chat(|_, texto| !texto.starts_with('!'));
+    sala.run(|sala, evento| {
+        match evento {
+            RoomEvent::RoomLink(url) => println!("{url}"),
+            RoomEvent::PlayerJoin(p) => {
+                sala.send_announcement("Usa !rojo para jugar", Some(p.id), None)?;
+            }
+            RoomEvent::PlayerChat { player, text } if text == "!rojo" => {
+                sala.set_player_team(player.id, Team::Red)?;
+            }
+            RoomEvent::PlayerChat { player, text } if player.admin && text == "!iniciar" => {
+                sala.start_game()?;
+            }
+            _ => {}
+        }
+        Ok(())
+    })
+}
+```
+
+El anfitrión procesa las órdenes en un hilo separado. Tras una modificación, usa `sala.sync()?` para esperar las órdenes anteriores antes de leer el resultado. También puedes esperar el evento correspondiente. Un envío correcto confirma que se encoló la orden. Revisa `CommandError` para errores posteriores.
+
+`run` consume eventos en orden. `next_event` espera un solo evento. `listen` imprime el enlace y los errores cuando no necesitas lógica propia. `close` termina la sala. Evita bloquear el manejador con operaciones largas.
+
+## Configuración
+
+`RoomConfig::new("Nombre")` usa 16 plazas, anfitrión invisible, sala sin listar y sin contraseña. El nombre admite hasta 40 unidades UTF-16 y el apodo del anfitrión visible hasta 25. `home` indica la carpeta de trabajo y vale `.` por defecto. `geo` es opcional. La apertura online puede bloquear el hilo mientras se establece la conexión.
+
+| Headless | HaxAdCore |
+|---|---|
+| HBInit | `hb_init(config)?` o `RoomConfig::new("Nombre").open()?` |
+| roomName, playerName | `room_name`, `player_name` |
+| maxPlayers, public | `max_players` de 1 a 30 y `public`. También `.players(12).public(true)` |
+| noPlayer | `no_player` vale true por defecto. El anfitrión conserva su autoridad sin ocupar plaza |
+| password | `.password("clave")` o `password: Some(...)`. El ejemplo completo lee `HAXBALL_PASSWORD` |
+| token | `.open()` lee HAXBALL_TOKEN si no se proporcionó `.token(...)`. `hb_init` usa el valor de la configuración |
+| geo | `geo: hax_ad_core::directory::Location::new("ec", -0.18, -78.47)` |
+| Pruebas sin Internet | `RoomConfig::new("Local").local()?` simula sin publicar ni admitir conexiones externas |
+
+## Métodos de RoomHost
+
+| Headless | Uso en Rust |
+|---|---|
+| Estado de sala | `link()`, `stadium()`, `score_limit()`, `time_limit()` y `teams_locked()` |
+| Equipos automáticos | `auto_teams()` solicita al motor una asignación de equipos |
+| sendChat | `send_chat("Hola", None)` requiere anfitrión visible. Para mensajes privados usa `Some(id)` |
+| sendAnnouncement | `send_announcement("Hola", None, Some(0x55ffaa))` o `announce("Hola", Some(id), None, Style::Bold, Sound::Silent)` |
+| setPlayerAdmin | `set_player_admin(id, true)` |
+| setPlayerTeam | `set_player_team(id, Team::Red)`. También Blue y Spectators |
+| kickPlayer | `kick(id, "Motivo", true)` bloquea. `kick_player(id)` solo expulsa |
+| clearBan, clearBans | `clear_ban(id)` o `clear_bans()` |
+| setScoreLimit, setTimeLimit | `set_score_limit(5)`, `set_time_limit(3)`. Minutos, cero desactiva el límite |
+| setCustomStadium | `set_custom_stadium_json(texto)` para JSON5 o `set_custom_stadium("mapas/futsal.hbs")` para archivo |
+| setDefaultStadium | `set_default_stadium("Classic")`. Consulta `headless::STADIUMS`. Cambia de mapa con el partido detenido |
+| setTeamsLock | `set_teams_lock(true)` |
+| setTeamColors | `set_team_colors(Team::Red, 45., 0xffffff, &[0xaa0033, 0x222222])`. Ángulo en grados y hasta tres franjas RGB |
+| startGame, stopGame, pauseGame | `start_game()`, `stop_game()`, `pause_game(true)` y `pause_game(false)` |
+| getPlayer, getPlayerList | `get_player(id)` devuelve Option. `get_player_list()` devuelve una lista de solo lectura |
+| getScores | `get_scores()` devuelve Option con red, blue, time, score_limit y time_limit. Los tiempos de Scores se expresan en segundos |
+| getBallPosition | `get_ball_position()` devuelve Option con x e y |
+| startRecording, stopRecording | `start_recording()?` y `stop_recording()?` devuelven el resultado de inicio y los bytes HBR2 opcionales, respectivamente |
+| setPassword | `set_password(Some("clave"))` o `set_password(None)` |
+| setRequireRecaptcha | `set_require_recaptcha(true)` solicita el cambio al servicio online. No hay confirmación del servidor en la API local |
+| reorderPlayers | `reorder_players(&[3, 2], true)` desplaza esos jugadores al principio. false los coloca al final |
+| setKickRateLimit | `set_kick_rate_limit(2, 4, 5)` fija mínimo, ritmo y ráfaga |
+| setPlayerAvatar | `set_player_avatar(id, Some("⚽"))` o `set_player_avatar(id, None)`. Máximo de dos unidades UTF-16 |
+| getDiscCount, getDiscProperties | `get_disc_count()`, `get_disc_properties(0)`. El índice cero suele ser el balón |
+| getPlayerDiscProperties | `get_player_disc_properties(id)`. Un espectador no tiene disco |
+| setDiscProperties, setPlayerDiscProperties | `set_disc_properties(0, parche)` o `set_player_disc_properties(id, parche)` |
+| InputFlags, CollisionFlags | `input_flags::KICK`, `collision_flags::BALL`, `collision_flags::WALL`. Combina con el operador binario OR |
+
+`Style` admite `Normal`, `Bold`, `Italic`, `Small`, `SmallBold` y `SmallItalic`. Para el sonido usa `Sound::Silent`, `Sound::Chat` o `Sound::Notification`. Un destino `None` dirige el anuncio a todos.
+
+Los estadios incluidos son Classic, Easy, Small, Big, Rounded, Hockey, Big Hockey, Big Easy, Big Rounded y Huge. El formato JSON5 se usa para describir estadios personalizados. Las reglas de la sala se programan en Rust.
+
+Los métodos que emiten comandos devuelven `io::Result`. Usa `?` para propagar errores. Los bloqueos duran la sesión y se aplican por conexión o identidad verificada. Una conexión puede corresponder a varios jugadores de una misma red. No uses un apodo como prueba de identidad.
+
+## Ejemplo de física y grabación
+
+```rust
+use hax_ad_core::{DiscPatch, RoomConfig};
+
+fn main() -> std::io::Result<()> {
+    let mut sala = RoomConfig::new("Prueba").local()?;
+    sala.start_recording()?;
+    sala.start_game()?;
+    sala.set_disc_properties(0, DiscPatch {
+        x: Some(0.), y: Some(0.), xspeed: Some(2.),
+        ..Default::default()
+    })?;
+    sala.sync()?;
+    println!("{:?}", sala.get_ball_position());
+    sala.stop_game()?;
+    if let Some(bytes) = sala.stop_recording()? {
+        std::fs::write("partida.hbr2", bytes)?;
+    }
+    sala.close()
+}
+```
+
+`DiscPatch` conserva las propiedades que omitas. Admite x, y, xspeed, yspeed, xgravity, ygravity, radius, b_coeff, inv_mass, damping, color, c_mask y c_group. La simulación usa doble precisión y los cambios de propiedades viajan con la precisión del protocolo. Usa `DiscPatch::at(x, y)` para cambiar solo la posición.
+
+## Eventos
+
+| Callback de referencia | RoomEvent |
+|---|---|
+| Cambios y avisos | `SettingsChanged`, `Announcement(texto)` y `CommandError(mensaje)` |
+| onRoomLink | RoomLink |
+| onPlayerJoin, onPlayerLeave | PlayerJoin, PlayerLeave |
+| onPlayerAdminChange, onPlayerTeamChange | PlayerAdminChange, PlayerTeamChange |
+| onPlayerKicked | PlayerKicked con ID, motivo, bloqueo y autor. Se emite después de PlayerLeave |
+| onPlayerChat | PlayerChat y `filter_chat` antes de la difusión |
+| onPlayerInput, onPlayerActivity | PlayerInput con entrada anterior y actual, PlayerActivity |
+| onPlayerBallKick, onTeamGoal | PlayerBallKick con ID y TeamGoal con equipo y marcador |
+| onGameStart, onGameStop | GameStart, GameStop |
+| onGamePause, onGameUnpause | Pause con paused en true o false |
+| onGameTick | GameTick al activar `enable_ticks(true)`. Los avisos se agrupan si tu código tarda más de un paso |
+| onPositionsReset, onTeamVictory | PositionsReset, TeamVictory |
+| onStadiumChange | StadiumChange |
+| onKickRateLimitSet | KickRateLimitSet |
+| onTeamsLockChange | TeamsLockChange |
+
+`event_actor_id()` identifica al autor del último evento entregado si está disponible. El ID cero representa al anfitrión. Los eventos automáticos pueden no tener autor. Los datos de Player incluyen id, name, admin, team, input, position, ping, avatar, flag, auth y conn. No compartas identificadores privados en el chat público.
+
+El filtro recibe ID y texto y debe ser rápido. Devuelve false para impedir la difusión. El anfitrión recibe el evento incluso al ocultar un comando. Usa `clear_chat_filter()` para quitar el filtro. Los eventos del anfitrión no dependen del renderizado ni de la extrapolación del cliente.
+
+## Cliente y directorio
+
+Para consultar el listado público, usa este programa independiente. La consulta necesita Internet. `km` es una distancia estimada, no una medida de latencia.
+
+```rust
+use hax_ad_core::directory;
+
+fn main() -> Result<(), String> {
+    let listado = directory::load(None)?;
+    for sala in listado.rooms {
+        println!("{} · {}/{} · {}", sala.name, sala.players, sala.max, sala.id);
+    }
+    Ok(())
+}
+```
+
+Cada `directory::Room` expone además `flag`, `locked` y `km`. Para conectarte usa el campo `id` o el valor del parámetro `c` del enlace de la sala.
+
+### Sesión local desde una aplicación
 
 ```rust
 use hax_ad_core::HaxAdCore;
@@ -65,7 +346,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## Integración
+### Integración
 
 - Cada instancia maneja una sesión a la vez. Para cambiar de sala llama a `leave()` antes de `join()`, `host()`, `sandbox()` o `replay()`. Usa una carpeta de perfil privada y persistente para jugar online. No compartas `auth.key`, contraseñas ni tokens.
 - `directory::load(None)` consulta el directorio y la ubicación. Es bloqueante. Desde una interfaz gráfica ejecútala en otro hilo y reutiliza `Directory.location` en la próxima consulta.
@@ -74,4 +355,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `set_input` combina arriba (1), abajo (2), izquierda (4), derecha (8) y disparo (16). Cero suelta todo. `chat`, `extrapolation` y `toggle_recording` envían sus respectivas acciones.
 - `into_parts()` entrega los canales y la última instantánea a un bucle de aplicación. Al soltar todos los emisores de comandos se cierra el motor. `with_controller` permite instalar un controlador de entrada opcional. El cliente gráfico implementa Auto Rocket fuera de la biblioteca.
 
-La versión se ha probado en Windows x64. Las licencias del proyecto, del protocolo y del transporte se incluyen junto al código.
+| Operación | Llamada sobre `core` |
+|---|---|
+| Unirse | `join(id, "Juan", None)` o `join(id, "Juan", Some(clave))` |
+| Alojar desde un cliente | `host("Sala", "Juan", token, 12, false, None)` con capacidad ajustada a 2–30 |
+| Práctica | `sandbox("Juan", 2)` con 1–30 jugadores |
+| Movimiento y chat | `set_input(8 \| 16)` para derecha y disparo, `chat("Hola")` |
+| Predicción | `extrapolation(50)` en milisegundos, limitado entre −200 y 300 |
+| Repeticiones | `toggle_recording()` alterna la grabación y `replay("partida.hbr2")` abre un archivo |
+| Integración avanzada | `send(valor)` encola un comando interno, `events()` devuelve el receptor y `take_frame()` da un `Option<(Instant, Frame)>` |
+| Salir | `leave()` abandona la sesión |
+
+`Frame` contiene el campo (`Field`) y los discos (`Disc`) con información de posición, velocidad y apariencia. Si implementas `InputController` y `Default`, puedes usar `HaxAdCore::with_controller::<MiControlador>(ruta)`. Sus métodos se ejecutan en el hilo de simulación y deben regresar rápido.
+
+## Pruebas y referencia de tipos
+
+Desde la raíz de HaxAdCore, ejecuta los siguientes comandos para comprobar los ejemplos, probar el motor y abrir la documentación generada con las firmas públicas.
+
+```sh
+cargo check --locked --examples
+cargo test --release --locked
+cargo doc --locked --no-deps --open
+```
+
+Las pruebas que contactan con salas públicas están desactivadas por defecto. Para consultar una guía más corta, abre [Inicio](INICIO.md) o la [tabla de equivalencias con Headless](API.md).
+
+## Problemas frecuentes
+
+| Síntoma | Qué revisar |
+|---|---|
+| Cargo no encuentra el paquete | Usa `package = "HaxAdCore"` y el nombre `hax_ad_core` en los imports. Para una copia local, comprueba la ruta y conserva `vendor/webrtc`. |
+| Cargo no encuentra el ejemplo | Los ejemplos pertenecen al repositorio. En tu propia aplicación ejecuta `cargo run --release`. |
+| Falta el token o fue rechazado | Genera otro token e inicia el proceso en la terminal donde definiste `HAXBALL_TOKEN`. Para pruebas sin conexión usa `.local()?`. |
+| No veo la sala en el listado | Comprueba `.public(true)` y espera el enlace. Una sala local solo admite simulación. |
+| El partido no empieza | El ejemplo mínimo no inicia partidos automáticamente. Usa `start_game()?` o reúne jugadores en ambos equipos en el ejemplo completo. |
+| Leo el estado anterior | Llama a `sync()?` o espera el evento correspondiente y revisa `CommandError`. |
+
+## Alcance
+
+Los nombres y tipos son de Rust. La referencia emplea callbacks de JavaScript. HaxAdCore utiliza una cola de eventos y un transporte WebRTC nativo. Las opciones específicas del módulo Node para inyectar otra implementación WebRTC o un proxy HTTP no forman parte de esta versión. La interoperabilidad de una sala publicada, reCAPTCHA y las políticas del servicio requieren verificación con un token real.
+
+## Licencias y dependencias
+
+Consulta la [licencia de HaxAdCore](LICENSE), la [licencia del protocolo](LICENSE-protocol.txt) y la [licencia MIT de WebRTC](vendor/webrtc/LICENSE-MIT). La carpeta [vendor/webrtc](vendor/webrtc) contiene una copia adaptada de [webrtc-rs](https://github.com/webrtc-rs/webrtc) 0.14.0 con la opción `data-only`. Cargo la compila como parte de la biblioteca.

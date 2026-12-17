@@ -154,6 +154,7 @@ Edita las constantes al principio de [crear_sala.rs](examples/crear_sala.rs) y v
 
 ```rust
 const TOKEN: &str = "";
+const PREFIJO: &str = "!";
 const NOMBRE: &str = "Mi sala de HaxBall";
 const JUGADORES: u8 = 16;
 const PUBLICA: bool = false;
@@ -162,7 +163,7 @@ const GOLES: u16 = 5;
 const MINUTOS: u16 = 0;
 ```
 
-- `BIENVENIDA` admite `{nombre}` para saludar a cada jugador. Usa una cadena vacía para desactivar el saludo.
+- `BIENVENIDA` admite `{nombre}` para saludar a cada jugador y `{prefijo}` para indicar cómo escribir los comandos. Usa una cadena vacía para desactivar el saludo.
 - `EQUIPOS_AUTOMATICOS` equilibra los equipos al entrar e inicia la partida cuando ambos tienen jugadores.
 - `RECAPTCHA` solicita verificación en línea. `GRABAR` guarda las partidas terminadas en la carpeta `repeticiones`.
 - Para ser administrador escribe **!auth** en tu sala. Si tienes identidad verificada, copia el identificador que recibes en privado y edita la constante en Rust. Guarda y vuelve a ejecutar el ejemplo.
@@ -173,30 +174,32 @@ const ADMINS: &[&str] = &["TU_IDENTIFICADOR"];
 
 Deja `ADMIN_AL_PRIMERO` en `false` si juegas con desconocidos. Al activarlo, el primer jugador obtiene permisos cuando falta un administrador.
 
-Todos pueden usar **!ayuda**, **!ping**, **!sumar**, **!auth** y **!marcador**. Los administradores también pueden usar **!iniciar**, **!pausa**, **!seguir**, **!detener** y **!kick <id> [motivo]**.
+Todos pueden usar **!ayuda**, **!ping**, **!players**, **!sumar**, **!auth** y **!marcador**. Los administradores también pueden usar **!iniciar**, **!pausa**, **!seguir**, **!detener** y **!kick <id> [motivo]**.
 
 ## Comandos rápidos
 
-Usa `sala.command(prefijo, nombre)` para todos los comandos. Regístralos antes de `sala.listen()` o `sala.run(...)`. La respuesta predeterminada es un **anuncio privado** para quien escribió el comando. El texto del comando queda oculto.
+Define el prefijo una sola vez con `sala.set_prefix("!")?` y usa `sala.command(nombre)` para cada comando. Si omites `set_prefix`, se usa `!`. Cambiarlo solo afecta a los registros posteriores en esa sala. Para una excepción usa `sala.command("hola").prefix("/").reply("¡Hola!")?`. Regístralos antes de `sala.listen()` o `sala.run(...)`. La respuesta predeterminada es un **anuncio privado** para quien escribió el comando. El texto del comando queda oculto.
 
 ### Respuestas y acciones
 
 ```rust
 use hax_ad_core::{Sound, Style, Team};
 
+sala.set_prefix("!")?;
+
 // Texto fijo.
-sala.command("!", "ayuda").reply("Prueba !ping, !eco o !rojo")?;
+sala.command("ayuda").reply("Prueba !ping, !eco o !rojo")?;
 
 // Respuesta dinámica con color y estilo.
-sala.command("!", "ping").color(0xFFD700).style(Style::Bold)
+sala.command("ping").color(0xFFD700).style(Style::Bold)
     .sound(Sound::Silent)
     .run(|_, jugador, _| format!("{} ms", jugador.ping))?;
 
 // Texto completo y argumentos separados.
-sala.command("!", "eco").run(|_, jugador, args| {
+sala.command("eco").run(|_, jugador, args| {
     format!("{} escribió {}", jugador.name, args.text())
 })?;
-sala.command("!", "test").run(|_, _, args| {
+sala.command("test").run(|_, _, args| {
     let [nombre, edad, pais] = args.as_slice() else {
         return "Uso: !test <nombre> <edad> <país>".to_string();
     };
@@ -204,10 +207,10 @@ sala.command("!", "test").run(|_, _, args| {
 })?;
 
 // La acción devuelve io::Result<()>, así que no se añade otro mensaje.
-sala.command("!", "rojo").run(|sala, jugador, _| {
+sala.command("rojo").run(|sala, jugador, _| {
     sala.set_player_team(jugador.id, Team::Red)
 })?;
-sala.command("!", "iniciar").admin_only().run(|sala, _, _| sala.start_game())?;
+sala.command("iniciar").admin_only().run(|sala, _, _| sala.start_game())?;
 ```
 
 `.reply(texto)` registra una respuesta fija. `.run(|sala, jugador, args| ...)` registra una función que recibe `&RoomHost`, `&Player` y `CommandArgs`. Puedes consultar el marcador, cambiar equipos, pausar o expulsar. Para enviar un anuncio devuelve un `String` o una cadena literal. Para combinar acciones con una respuesta usa `?` y devuelve `Ok(format!(...))`. Un error de la acción genera `RoomEvent::CommandError`.
@@ -219,13 +222,13 @@ Con `!test Carlos 20 Ecuador`, `args.first()` devuelve `Some(&"Carlos")`, `args.
 Pasa una lista a `.reply()` para enviar mensajes fijos. Con `.run()` puedes construir una lista distinta para cada jugador.
 
 ```rust
-sala.command("!", "menu").color(0xFFD700).reply([
+sala.command("menu").color(0xFFD700).reply([
     "Comandos disponibles",
     "!ping · Consulta tu latencia",
     "!perfil · Consulta tus datos",
 ])?;
 
-sala.command("!", "perfil").run(|_, jugador, _| {
+sala.command("perfil").run(|_, jugador, _| {
     vec![
         format!("Nombre: {}", jugador.name),
         format!("ID: {}", jugador.id),
@@ -243,7 +246,7 @@ Importa `MessageExt` para aplicar color, estilo o sonido a cada `format!(...)` o
 ```rust
 use hax_ad_core::{MessageExt, Sound, Style};
 
-sala.command("!", "discord").run(|_, player, _| {
+sala.command("discord").run(|_, player, _| {
     [
         format!("¡Hola {}!", player.name)
             .color(0x00FF00).style(Style::Bold).sound(Sound::Chat),
@@ -260,7 +263,7 @@ El límite se aplica a cada mensaje. Si alguno está vacío o supera el límite,
 ### Expulsar por ID
 
 ```rust
-sala.command("!", "kick").admin_only().run(|sala, jugador, args| {
+sala.command("kick").admin_only().run(|sala, jugador, args| {
     let Some(id) = args.first().and_then(|s| s.parse::<u32>().ok()) else {
         return Ok("Uso: !kick <id> [motivo]".to_string());
     };
@@ -292,7 +295,7 @@ Con `!kick 7 juego sucio`, un administrador solicita expulsar al jugador 7 sin b
 | `.message()` | Añade el remitente. Con anfitrión visible y sin formato usa el chat normal. Con anfitrión oculto o formato usa un anuncio con el nombre. |
 
 ```rust
-sala.command("/", "hola").message().public().color(0x80DFBC)
+sala.command("hola").prefix("/").message().public().color(0x80DFBC)
     .reply("¡Hola a todos!")?;
 ```
 
@@ -302,11 +305,11 @@ El comando completo admite 140 unidades UTF-16. El prefijo y el nombre deben ten
 
 | Antes | Ahora |
 |---|---|
-| `sala.command("!", "hola", "Hola")?` | `sala.command("!", "hola").reply("Hola")?` |
+| `sala.command("!", "hola").reply("Hola")?` | `sala.command("hola").reply("Hola")?` |
 | `command_with` | `.run(\|_, jugador, args\| ...)` con `args.text()` |
 | `command_args` | `.run(\|_, jugador, args\| ...)` con `args.as_slice()` |
-| `sala.announcement().color(...).command(...)` | `sala.command("!", "hola").color(...).reply("Hola")?` |
-| `sala.message().command(...)` | `sala.command("!", "hola").message().reply("Hola")?` |
+| `sala.announcement().color(...).command(...)` | `sala.command("hola").color(...).reply("Hola")?` |
+| `sala.message().command(...)` | `sala.command("hola").message().reply("Hola")?` |
 
 ## Comandos y eventos en Rust
 
@@ -321,8 +324,8 @@ fn main() -> std::io::Result<()> {
     sala.set_default_stadium("Big")?;
     sala.set_score_limit(5)?;
     sala.set_time_limit(0)?;
-    sala.command("!", "rojo").run(|sala, p, _| sala.set_player_team(p.id, Team::Red))?;
-    sala.command("!", "iniciar").admin_only().run(|sala, _, _| sala.start_game())?;
+    sala.command("rojo").run(|sala, p, _| sala.set_player_team(p.id, Team::Red))?;
+    sala.command("iniciar").admin_only().run(|sala, _, _| sala.start_game())?;
     sala.filter_chat(|_, texto| !texto.starts_with('!'));
     sala.run(|sala, evento| {
         match evento {

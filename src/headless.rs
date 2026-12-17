@@ -166,6 +166,7 @@ impl EventQueue {
 /// State is refreshed in event order. Drain events with next_event or run.
 pub struct RoomHost {
     core: HaxAdCore,
+    command_prefix: String,
     message_prefix: String,
     services: std::sync::Arc<Services>,
     state: State,
@@ -212,6 +213,7 @@ impl RoomHost {
         core.send(json!({"cmd":"host","headless":true,"offline":offline,"name":c.room_name,"nick":c.player_name,"noPlayer":c.no_player,"token":c.token.trim(),"public":c.public && !offline,"max":c.max_players,"password":c.password,"geo":c.geo.map(|g|g.geo())})).map_err(|_|disconnected())?;
         let mut room = Self {
             core,
+            command_prefix: "!".into(),
             message_prefix: match c.player_name.trim() {
                 "" => "Servidor: ".into(),
                 "Host" if c.no_player => "Servidor: ".into(),

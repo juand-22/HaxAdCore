@@ -6,6 +6,7 @@ Instala [Rust y Cargo](https://rustup.rs/). Abre [examples/crear_sala.rs](exampl
 
 ```rust
 const TOKEN: &str = "";
+const PREFIJO: &str = "!";
 const NOMBRE: &str = "Mi sala de HaxBall";
 const JUGADORES: u8 = 16;
 const PUBLICA: bool = false;
@@ -36,9 +37,9 @@ Comparte el enlace que imprime la consola. Mantén el proceso abierto mientras j
 
 ### Personalizar las reglas
 
-Para añadir respuestas privadas como `!ping`, consulta [Comandos rápidos](API.md#comandos-rápidos).
+Cambia `PREFIJO` en el ejemplo para elegir el prefijo de todos los comandos. Para añadir respuestas privadas como `!ping`, consulta [Comandos rápidos](API.md#comandos-rápidos).
 
-- `BIENVENIDA` admite `{nombre}` para saludar a cada jugador. Usa una cadena vacía para desactivar el saludo.
+- `BIENVENIDA` admite `{nombre}` para saludar a cada jugador y `{prefijo}` para indicar cómo escribir los comandos. Usa una cadena vacía para desactivar el saludo.
 - `EQUIPOS_AUTOMATICOS` equilibra los equipos al entrar e inicia la partida cuando ambos tienen jugadores.
 - `RECAPTCHA` solicita verificación en línea. `GRABAR` guarda las partidas terminadas en la carpeta `repeticiones`.
 - Para ser administrador escribe **!auth** en tu sala. Si tienes identidad verificada, copia el identificador que recibes en privado y edita la constante en Rust. Guarda y vuelve a ejecutar el ejemplo.
@@ -58,22 +59,24 @@ Registra los comandos después de abrir la sala y antes de `sala.listen()` o `sa
 ```rust
 use hax_ad_core::{Sound, Style};
 
-sala.command("!", "hola").reply("¡Hola!")?;
-sala.command("!", "ayuda").reply(["!ping · Latencia", "!players · Jugadores"])?;
-sala.command("!", "ping").color(0xFFD700).style(Style::Bold).sound(Sound::Silent)
+sala.set_prefix("!")?;
+sala.command("hola").reply("¡Hola!")?;
+sala.command("ayuda").reply(["!ping · Latencia", "!players · Jugadores"])?;
+sala.command("ping").color(0xFFD700).style(Style::Bold).sound(Sound::Silent)
     .run(|_, p, _| format!("{} ms", p.ping))?;
-sala.command("!", "eco").run(|_, _, args| format!("Eco: {}", args.text()))?;
-sala.command("!", "players").run(|sala, _, _| {
+sala.command("eco").run(|_, _, args| format!("Eco: {}", args.text()))?;
+sala.command("players").run(|sala, _, _| {
     sala.get_player_list().iter()
         .map(|p| format!("[{}] {} · {} ms", p.id, p.name, p.ping))
         .collect::<Vec<_>>()
 })?;
-sala.command("!", "pausa").admin_only().run(|sala, _, _| sala.pause_game(true))?;
+sala.command("pausa").admin_only().run(|sala, _, _| sala.pause_game(true))?;
 ```
 
 | Para… | Usa |
 |---|---|
-| Cambiar el prefijo | `sala.command("/", "hola")` registra `/hola` al terminar con `.reply(...)` o `.run(...)` |
+| Prefijo de la sala | `sala.set_prefix(".")?` antes de registrar los comandos. El valor inicial es `!` |
+| Excepción para un comando | `sala.command("hola").prefix("/")` registra `/hola` al terminar con `.reply(...)` o `.run(...)` |
 | Leer argumentos | `args.first()`, `args.get(1)`, `args.as_slice()` o `args.text()` |
 | Responder varias veces | Devuelve un arreglo de textos o un `Vec<String>`. Cada elemento genera un mensaje |
 | Cambiar el destino o formato | Añade `.public()` para todos o `.message()` para mostrar el remitente |

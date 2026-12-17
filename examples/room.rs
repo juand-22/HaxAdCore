@@ -27,12 +27,15 @@ fn main() -> io::Result<()> {
     }
     // Enable only in a trusted room. Otherwise the first visitor would control it.
     let auto_admin = env::var("HAXBALL_AUTO_ADMIN").as_deref() == Ok("1");
-    room.command("!", "ayuda")
-        .reply("Comandos de admin: !iniciar y !detener")?;
-    room.command("!", "iniciar")
+    const PREFIJO: &str = "!";
+    room.set_prefix(PREFIJO)?;
+    room.command("ayuda").reply(format!(
+        "Comandos de admin: {PREFIJO}iniciar y {PREFIJO}detener"
+    ))?;
+    room.command("iniciar")
         .admin_only()
         .run(|s, _, _| s.start_game())?;
-    room.command("!", "detener")
+    room.command("detener")
         .admin_only()
         .run(|s, _, _| s.stop_game())?;
     room.run(|room, event| {

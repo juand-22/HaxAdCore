@@ -9,13 +9,14 @@ use std::{
 const TOKEN: &str = "";
 
 // Personaliza estas reglas en Rust y vuelve a ejecutar el ejemplo con Cargo.
+const PREFIJO: &str = "!";
 const NOMBRE: &str = "Mi sala de HaxBall";
 const JUGADORES: u8 = 16;
 const PUBLICA: bool = false;
 const ESTADIO: &str = "Big";
 const GOLES: u16 = 5;
 const MINUTOS: u16 = 0;
-const BIENVENIDA: &str = "¡Hola, {nombre}! Escribe !ayuda para ver los comandos.";
+const BIENVENIDA: &str = "¡Hola, {nombre}! Escribe {prefijo}ayuda para ver los comandos.";
 const EQUIPOS_AUTOMATICOS: bool = true;
 const ADMIN_AL_PRIMERO: bool = false;
 const ADMINS: &[&str] = &[];
@@ -51,36 +52,35 @@ fn main() -> io::Result<()> {
     if RECAPTCHA && !local {
         room.set_require_recaptcha(true)?;
     }
-    room.command("!", "ayuda")
+    room.set_prefix(PREFIJO)?;
+    room.command("ayuda")
         .color(0xffd700)
         .style(Style::Bold)
         .reply([
-            "Comandos: !auth · !ping · !players · !sumar <a> <b> · !marcador".sound(Sound::Chat),
-            "Admin: !iniciar · !pausa · !seguir · !detener"
+            format!("Comandos: {PREFIJO}auth · {PREFIJO}ping · {PREFIJO}players · {PREFIJO}sumar <a> <b> · {PREFIJO}marcador").sound(Sound::Chat),
+            format!("Admin: {PREFIJO}iniciar · {PREFIJO}pausa · {PREFIJO}seguir · {PREFIJO}detener")
                 .color(0x80dfbc)
                 .sound(Sound::Silent),
-            "Expulsar: !kick <id> [motivo]"
+            format!("Expulsar: {PREFIJO}kick <id> [motivo]")
                 .color(0x87cefa)
                 .style(Style::Italic)
                 .sound(Sound::Silent),
         ])?;
-    room.command("!", "ping")
+    room.command("ping")
         .color(0x80dfbc)
         .sound(Sound::Silent)
         .run(|_, p, _| format!("Tu ping es de {} ms", p.ping))?;
-    room.command("!", "players")
-        .color(0xffd700)
-        .run(|sala, _, _| {
-            sala.get_player_list()
-                .iter()
-                .map(|p| format!("[{}] {} · {} ms", p.id, p.name, p.ping))
-                .collect::<Vec<_>>()
-        })?;
-    room.command("!", "sumar")
+    room.command("players").color(0xffd700).run(|sala, _, _| {
+        sala.get_player_list()
+            .iter()
+            .map(|p| format!("[{}] {} · {} ms", p.id, p.name, p.ping))
+            .collect::<Vec<_>>()
+    })?;
+    room.command("sumar")
         .color(0x87cefa)
         .run(|_, jugador, args| {
             let [a, b] = args.as_slice() else {
-                return "Uso: !sumar <a> <b>".to_string();
+                return format!("Uso: {PREFIJO}sumar <a> <b>");
             };
             let (Ok(a), Ok(b)) = (a.parse::<i32>(), b.parse::<i32>()) else {
                 return "Escribe dos números enteros de 32 bits.".to_string();
@@ -91,34 +91,34 @@ fn main() -> io::Result<()> {
                 i64::from(a) + i64::from(b)
             )
         })?;
-    room.command("!", "auth").run(|_, p, _| {
+    room.command("auth").run(|_, p, _| {
         p.auth
             .clone()
             .unwrap_or_else(|| "Sin identidad verificada".into())
     })?;
-    room.command("!", "marcador").run(|sala, _, _| {
+    room.command("marcador").run(|sala, _, _| {
         sala.get_scores().map_or_else(
             || "Sin partido".to_string(),
             |g| format!("Rojo {} - {} Azul", g.red, g.blue),
         )
     })?;
-    room.command("!", "iniciar")
+    room.command("iniciar")
         .admin_only()
         .run(|s, _, _| s.start_game())?;
-    room.command("!", "detener")
+    room.command("detener")
         .admin_only()
         .run(|s, _, _| s.stop_game())?;
-    room.command("!", "pausa")
+    room.command("pausa")
         .admin_only()
         .run(|s, _, _| s.pause_game(true))?;
-    room.command("!", "seguir")
+    room.command("seguir")
         .admin_only()
         .run(|s, _, _| s.pause_game(false))?;
-    room.command("!", "kick")
+    room.command("kick")
         .admin_only()
         .run(|sala, jugador, args| {
             let Some(id) = args.first().and_then(|s| s.parse::<u32>().ok()) else {
-                return Ok("Uso: !kick <id> [motivo]".to_string());
+                return Ok(format!("Uso: {PREFIJO}kick <id> [motivo]"));
             };
             if id == 0 || id == jugador.id || sala.get_player(id).is_none() {
                 return Ok("Jugador inválido".to_string());
@@ -130,7 +130,7 @@ fn main() -> io::Result<()> {
             sala.kick(id, &motivo, false)?;
             Ok(format!("Expulsión solicitada para {id}"))
         })?;
-    room.filter_chat(|_, text| !text.starts_with('!'));
+    room.filter_chat(|_, text| !text.starts_with(PREFIJO));
     room.sync()?;
     println!(
         "{} | {} | {} plazas | {} goles | {} min",
@@ -150,7 +150,9 @@ fn main() -> io::Result<()> {
             RoomEvent::PlayerJoin(p) => {
                 if !BIENVENIDA.is_empty() {
                     r.send_announcement(
-                        &BIENVENIDA.replace("{nombre}", &p.name),
+                        &BIENVENIDA
+                            .replace("{prefijo}", PREFIJO)
+                            .replace("{nombre}", &p.name),
                         Some(p.id),
                         Some(0x80dfbc),
                     )?;
@@ -190,8 +192,12 @@ fn main() -> io::Result<()> {
                     r.stop_game()?;
                 }
             }
-            RoomEvent::PlayerChat { player: p, text } if text.starts_with('!') => {
-                r.send_announcement("Comando desconocido. Usa !ayuda.", Some(p.id), None)?;
+            RoomEvent::PlayerChat { player: p, text } if text.starts_with(PREFIJO) => {
+                r.send_announcement(
+                    &format!("Comando desconocido. Usa {PREFIJO}ayuda."),
+                    Some(p.id),
+                    None,
+                )?;
             }
             RoomEvent::GameStart => {
                 playing = true;

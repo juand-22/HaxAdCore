@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct Roles {
     definitions: HashMap<String, Role>,
     players: HashMap<u32, String>,
+    auth_roles: HashMap<String, String>,
 }
 
 #[derive(Default)]
@@ -211,6 +212,62 @@ impl RoomHost {
         }
     }
 
+    /// Vincula un auth verificado con un rol registrado. Se aplica ahora y en cada
+    /// entrada antes de PlayerJoin. Registra los vínculos al iniciar cada sala.
+    pub fn set_auth_role(&self, auth: &str, role: &str) -> io::Result<()> {
+        if auth.is_empty() || auth.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(invalid("Auth inválido"));
+        }
+        if !self
+            .services
+            .roles
+            .lock()
+            .unwrap()
+            .definitions
+            .contains_key(role)
+        {
+            return Err(invalid("El rol no está registrado"));
+        }
+        for p in &self.state.players {
+            if p.auth.as_deref() == Some(auth) {
+                self.set_player_role(p.id, role)?;
+            }
+        }
+        self.services
+            .roles
+            .lock()
+            .unwrap()
+            .auth_roles
+            .insert(auth.to_owned(), role.to_owned());
+        Ok(())
+    }
+
+    /// Devuelve el rol configurado para el auth, incluso si está desconectado.
+    pub fn get_auth_role(&self, auth: &str) -> Option<String> {
+        self.services
+            .roles
+            .lock()
+            .unwrap()
+            .auth_roles
+            .get(auth)
+            .cloned()
+    }
+
+    /// Elimina el vínculo y retira el rol si el jugador aún lo tiene.
+    pub fn clear_auth_role(&self, auth: &str) -> io::Result<()> {
+        let Some(role) = self.get_auth_role(auth) else {
+            return Ok(());
+        };
+        for p in &self.state.players {
+            if p.auth.as_deref() == Some(auth) && self.get_player_role(p.id).as_ref() == Some(&role)
+            {
+                self.clear_player_role(p.id)?;
+            }
+        }
+        self.services.roles.lock().unwrap().auth_roles.remove(auth);
+        Ok(())
+    }
+
     /// Asigna un único rol hasta que el jugador salga. Comprueba su auth antes de asignarlo.
     pub fn set_player_role(&self, id: u32, role: &str) -> io::Result<()> {
         if self.get_player(id).is_none() {
@@ -254,6 +311,63 @@ impl RoomHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auth_roles_follow_verified_identity_across_sessions() -> io::Result<()> {
+        let mut room = RoomConfig::new("Auth").local()?;
+        let (tx, rx) = crossbeam_channel::unbounded();
+        room.core.commands = tx;
+        let player = |id: u32, auth: Option<&str>| -> Player {
+            serde_json::from_value(json!({
+                "id":id,"auth":auth,"name":"Ana","team":0,"admin":false,"ping":20,"flag":"","avatar":""
+            })).unwrap()
+        };
+        room.role("owner").admin(true).permission("*")?;
+        room.role("vip").permission("color")?;
+        assert!(room.set_auth_role(" ", "owner").is_err());
+        room.set_auth_role("Abc", "owner")?;
+        assert!(room.set_auth_role("Abc", "missing").is_err());
+        room.roster(State {
+            players: vec![
+                player(1, None),
+                player(2, Some("abc")),
+                player(3, Some("Abc")),
+            ],
+            ..Default::default()
+        })?;
+        assert!(!room.has_permission(1, "kick") && !room.has_permission(2, "kick"));
+        assert!(room.has_permission(3, "kick"));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            json!({"cmd":"admin","id":3,"value":true})
+        );
+        room.roster(Default::default())?;
+        assert_eq!(room.get_player_role(3), None);
+        room.roster(State {
+            players: vec![player(9, Some("Abc"))],
+            ..Default::default()
+        })?;
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            json!({"cmd":"admin","id":9,"value":true})
+        );
+        room.set_auth_role("Abc", "vip")?;
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            json!({"cmd":"admin","id":9,"value":false})
+        );
+        assert_eq!(room.get_player_role(9).as_deref(), Some("vip"));
+        room.clear_auth_role("Abc")?;
+        assert_eq!(room.get_player_role(9), None);
+        room.roster(Default::default())?;
+        room.roster(State {
+            players: vec![player(10, Some("Abc"))],
+            ..Default::default()
+        })?;
+        assert_eq!(room.get_player_role(10), None);
+        assert!(rx.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn native_admin_follows_direct_role_changes() -> io::Result<()> {
@@ -433,7 +547,7 @@ mod tests {
         room.state.players[0].admin = true;
         check(&mut room, "/kick 9", "announce")?;
         room.set_player_role(7, "owner")?;
-        room.roster(Default::default());
+        room.roster(Default::default())?;
         assert!(!room.has_permission(7, "kick"));
         assert_eq!(room.get_player_role(7), None);
         Ok(())

@@ -113,6 +113,10 @@ fn main() -> std::io::Result<()> {
 
     sala.role("vip").setprefix("[VIP]").color(0x87CEFA).permissions([])?;
 
+    sala.set_auth_role("AUTH_DEL_OWNER", "owner")?;
+    sala.set_auth_role("AUTH_DEL_MOD", "mod")?;
+    sala.set_auth_role("AUTH_DEL_VIP", "vip")?;
+
     sala.command("ping").run(|_, p, _| format!("{} ms", p.ping))?;
     sala.command("pausa").requires_role(true).run(|s, _, _| s.pause_game(true))?;
     sala.command("seguir").requires_role(true).run(|s, _, _| s.pause_game(false))?;
@@ -121,12 +125,6 @@ fn main() -> std::io::Result<()> {
     sala.run(|sala, evento| {
         match evento {
             RoomEvent::RoomLink(link) => println!("{link}"),
-            RoomEvent::PlayerJoin(p) => match p.auth.as_deref() {
-                Some("AUTH_DEL_OWNER") => sala.set_player_role(p.id, "owner")?,
-                Some("AUTH_DEL_MOD") => sala.set_player_role(p.id, "mod")?,
-                Some("AUTH_DEL_VIP") => sala.set_player_role(p.id, "vip")?,
-                _ => {}
-            },
             RoomEvent::CommandError(e) => eprintln!("{e}"),
             _ => {}
         }
@@ -144,9 +142,17 @@ Sustituye los valores `AUTH_DEL_...` por identificadores verificados. Puedes con
 | `.permissions(["*"])` | Permite cualquier comando protegido por rol. No concede administración nativa. |
 | `.requires_role(true)` | Comprueba el permiso antes de ejecutar la función. La denegación se comunica en privado. También se acepta `.requiere_role(true)`. |
 | Sin restricción o con `.requires_role(false)` | Cualquiera puede ejecutar el comando, salvo que se especifique `.admin_only()`. Al combinar ambos requisitos hay que cumplir los dos. |
-| `sala.set_player_role(id, "mod")?` | Asigna o sustituye el único rol de ese jugador en esta sala. El rol se elimina al salir. Vuelve a asignarlo al reconectar mediante `PlayerJoin`. |
+| `sala.set_player_role(id, "mod")?` | Asigna o sustituye el único rol de ese jugador en esta sala. El rol se elimina al salir. Si hay un vínculo por auth, se recupera al volver a entrar. |
 | `sala.get_player_role(id)` / `sala.has_permission(id, "pausa")` | Consulta el rol o sus permisos. El permiso de rol es independiente del acceso a comandos abiertos. |
 | `sala.clear_player_role(id)?` | Quita la insignia, los permisos y la administración concedida por el rol. Devuelve `io::Result<()>`. |
+
+**Roles automáticos por auth.** Llama a `sala.set_auth_role(auth, "vip")?;` después de definir el rol. El cambio se aplica a quienes ya estén conectados con ese auth y antes de cada `PlayerJoin`, aunque cambien de nombre o ID. La comparación distingue mayúsculas y minúsculas. Los jugadores sin auth verificado quedan fuera. Para varios jugadores, llama al método una vez por auth.
+
+- `sala.get_auth_role(auth)` devuelve el rol configurado como `Option<String>`, incluso con el jugador desconectado.
+- `sala.clear_player_role(id)?;` quita el rol durante la sesión actual y conserva el vínculo.
+- `sala.clear_auth_role(auth)?;` elimina el vínculo y retira el rol asociado si el jugador aún lo tiene. Conserva un rol distinto asignado manualmente.
+
+Los vínculos viven en memoria por sala. Deja las llamadas en el código de inicio para restaurarlos tras reiniciar. Si revocas un vínculo, quítalo también de la configuración de inicio.
 
 Si omites `.admin(...)`, se respeta la administración manual, salvo al sustituir un rol con `.admin(true)`, que pierde su privilegio al cambiar a un rol sin admin. Si cambias el ajuste al redefinir un rol, se aplica a sus miembros actuales. El anfitrión (ID 0) conserva su administración. Puedes modificar el estado después con `sala.set_player_admin(id, true)?`.
 

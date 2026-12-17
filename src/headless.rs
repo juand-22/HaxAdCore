@@ -348,7 +348,7 @@ impl RoomHost {
         }
         Ok(())
     }
-    fn roster(&mut self, next: State) {
+    fn roster(&mut self, next: State) -> io::Result<()> {
         let old = &self.state;
         for p in &old.players {
             if !next.players.iter().any(|n| n.id == p.id) {
@@ -367,6 +367,9 @@ impl RoomHost {
                         .push_back(RoomEvent::PlayerTeamChange(p.clone()));
                 }
             } else {
+                if let Some(role) = p.auth.as_deref().and_then(|auth| self.get_auth_role(auth)) {
+                    self.services.assign_role(Some(self), p.id, &role)?;
+                }
                 self.pending.push_back(RoomEvent::PlayerJoin(p.clone()));
             }
         }
@@ -381,6 +384,7 @@ impl RoomHost {
             self.pending.push_back(RoomEvent::SettingsChanged);
         }
         self.state = next;
+        Ok(())
     }
     fn process(&mut self, v: Value) -> io::Result<()> {
         let text = || v["text"].as_str().unwrap_or_default().to_owned();
@@ -396,7 +400,7 @@ impl RoomHost {
                 }));
             }
             "roster" => {
-                self.roster(serde_json::from_value(v["data"].clone())?);
+                self.roster(serde_json::from_value(v["data"].clone())?)?;
                 return Ok(());
             }
             "tick" => {

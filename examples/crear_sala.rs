@@ -77,6 +77,12 @@ fn main() -> io::Result<()> {
         .color(0x80dfbc)
         .style(Style::Bold)
         .permissions(["kick"])?;
+    for auth in MODERADORES {
+        room.set_auth_role(auth, "mod")?;
+    }
+    for auth in ADMINS {
+        room.set_auth_role(auth, "owner")?;
+    }
     room.command("ayuda")
         .color(0xffd700)
         .style(Style::Bold)
@@ -181,12 +187,10 @@ fn main() -> io::Result<()> {
                         Some(0x80dfbc),
                     )?;
                 }
-                let owner = p.auth.as_deref().is_some_and(|a| ADMINS.contains(&a));
-                if owner {
-                    r.set_player_role(p.id, "owner")?;
-                } else if p.auth.as_deref().is_some_and(|a| MODERADORES.contains(&a)) {
-                    r.set_player_role(p.id, "mod")?;
-                } else if ADMIN_AL_PRIMERO && !r.get_player_list().iter().any(|p| p.admin) {
+                if ADMIN_AL_PRIMERO
+                    && r.get_player_role(p.id).is_none()
+                    && !r.get_player_list().iter().any(|p| p.admin)
+                {
                     r.set_player_admin(p.id, true)?;
                 }
                 if EQUIPOS_AUTOMATICOS {

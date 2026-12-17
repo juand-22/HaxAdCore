@@ -1,4 +1,6 @@
 use super::*;
+mod roles;
+pub use roles::RoleBuilder;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -123,6 +125,7 @@ type Filter = Arc<dyn Fn(u32, &str) -> bool + Send + Sync>;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ReplyFormat {
     admin_only: bool,
+    requires_role: bool,
     chat: bool,
     public: bool,
     color: Option<u32>,
@@ -295,6 +298,20 @@ pub struct CommandBuilder<'a> {
     format: ReplyFormat,
 }
 impl CommandBuilder<'_> {
+    /// Exige un rol que permita el nombre del comando (sin prefijo) o `*`.
+    pub fn requires_role(mut self, required: bool) -> Self {
+        self.format.requires_role = required;
+        self
+    }
+    /// Alias de [Self::requires_role].
+    pub fn requiere_role(self, required: bool) -> Self {
+        self.requires_role(required)
+    }
+    #[doc(hidden)]
+    pub fn requioere_role(self, required: bool) -> Self {
+        self.requires_role(required)
+    }
+
     /// Sustituye el prefijo de la sala solo para este comando.
     pub fn prefix(mut self, prefix: &str) -> Self {
         self.prefix = Some(prefix.to_owned());
@@ -380,6 +397,7 @@ impl CommandBuilder<'_> {
         });
         self.room.services.register_command(
             format!("{prefix}{}", self.name),
+            self.name,
             self.format,
             callback,
         );
@@ -390,15 +408,25 @@ impl CommandBuilder<'_> {
 type Reply = Arc<dyn Fn(&RoomHost, &Player, &str) -> io::Result<Vec<CommandMessage>> + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct Services {
-    commands: Mutex<std::collections::HashMap<String, (ReplyFormat, Reply)>>,
+    commands: Mutex<std::collections::HashMap<String, (String, ReplyFormat, Reply)>>,
+    roles: Mutex<roles::Roles>,
     pub live: Mutex<Live>,
     pub filter: Mutex<Option<Filter>>,
     pub ticks: AtomicBool,
     pub tick_pending: AtomicBool,
 }
 impl Services {
-    pub(crate) fn register_command(&self, key: String, format: ReplyFormat, reply: Reply) {
-        self.commands.lock().unwrap().insert(key, (format, reply));
+    pub(crate) fn register_command(
+        &self,
+        key: String,
+        name: String,
+        format: ReplyFormat,
+        reply: Reply,
+    ) {
+        self.commands
+            .lock()
+            .unwrap()
+            .insert(key, (name, format, reply));
     }
     pub(crate) fn is_command(&self, text: &str) -> bool {
         let key = text.split_whitespace().next().unwrap_or_default();
@@ -470,8 +498,10 @@ impl RoomHost {
         let text = text.trim();
         let (key, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         let reply = self.services.commands.lock().unwrap().get(key).cloned();
-        if let Some((format, reply)) = reply {
-            if format.admin_only && !player.admin {
+        if let Some((name, format, reply)) = reply {
+            if (format.admin_only && !player.admin)
+                || (format.requires_role && !self.has_permission(id, &name))
+            {
                 return self.send_announcement(
                     "No tienes permisos para este comando.",
                     Some(id),

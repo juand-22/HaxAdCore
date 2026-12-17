@@ -7,8 +7,8 @@ mod frame;
 pub mod headless;
 pub use headless::{
     collision_flags, hb_init, input_flags, CommandArgs, CommandBuilder, CommandMessage,
-    CommandOutput, DiscPatch, DiscProperties, MessageExt, Player, Position, RoomConfig, RoomEvent,
-    RoomHost, Scores, Sound, Style, Team,
+    CommandOutput, DiscPatch, DiscProperties, MessageExt, Player, Position, RoleBuilder,
+    RoomConfig, RoomEvent, RoomHost, Scores, Sound, Style, Team,
 };
 mod transport;
 

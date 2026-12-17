@@ -20,6 +20,8 @@ const BIENVENIDA: &str = "¡Hola, {nombre}! Escribe {prefijo}ayuda para ver los 
 const EQUIPOS_AUTOMATICOS: bool = true;
 const ADMIN_AL_PRIMERO: bool = false;
 const ADMINS: &[&str] = &[];
+// Identificadores auth verificados. Los moderadores no reciben admin nativo.
+const MODERADORES: &[&str] = &[];
 const RECAPTCHA: bool = false;
 const GRABAR: bool = false;
 
@@ -53,15 +55,25 @@ fn main() -> io::Result<()> {
         room.set_require_recaptcha(true)?;
     }
     room.set_prefix(PREFIJO)?;
+    room.role("owner")
+        .setprefix("[OWNER]")
+        .color(0xffd700)
+        .style(Style::Bold)
+        .permissions(["*"])?;
+    room.role("mod")
+        .setprefix("[MOD]")
+        .color(0x80dfbc)
+        .style(Style::Bold)
+        .permissions(["pausa", "seguir", "kick"])?;
     room.command("ayuda")
         .color(0xffd700)
         .style(Style::Bold)
         .reply([
             format!("Comandos: {PREFIJO}auth · {PREFIJO}ping · {PREFIJO}players · {PREFIJO}sumar <a> <b> · {PREFIJO}marcador").sound(Sound::Chat),
-            format!("Admin: {PREFIJO}iniciar · {PREFIJO}pausa · {PREFIJO}seguir · {PREFIJO}detener")
+            format!("Owner: {PREFIJO}iniciar · {PREFIJO}detener")
                 .color(0x80dfbc)
                 .sound(Sound::Silent),
-            format!("Expulsar: {PREFIJO}kick <id> [motivo]")
+            format!("Owner y mod: {PREFIJO}pausa · {PREFIJO}seguir · {PREFIJO}kick <id> [motivo]")
                 .color(0x87cefa)
                 .style(Style::Italic)
                 .sound(Sound::Silent),
@@ -103,19 +115,19 @@ fn main() -> io::Result<()> {
         )
     })?;
     room.command("iniciar")
-        .admin_only()
+        .requires_role(true)
         .run(|s, _, _| s.start_game())?;
     room.command("detener")
-        .admin_only()
+        .requires_role(true)
         .run(|s, _, _| s.stop_game())?;
     room.command("pausa")
-        .admin_only()
+        .requires_role(true)
         .run(|s, _, _| s.pause_game(true))?;
     room.command("seguir")
-        .admin_only()
+        .requires_role(true)
         .run(|s, _, _| s.pause_game(false))?;
     room.command("kick")
-        .admin_only()
+        .requires_role(true)
         .run(|sala, jugador, args| {
             let Some(id) = args.first().and_then(|s| s.parse::<u32>().ok()) else {
                 return Ok(format!("Uso: {PREFIJO}kick <id> [motivo]"));
@@ -157,9 +169,13 @@ fn main() -> io::Result<()> {
                         Some(0x80dfbc),
                     )?;
                 }
-                if p.auth.as_deref().is_some_and(|a| ADMINS.contains(&a))
-                    || (ADMIN_AL_PRIMERO && !r.get_player_list().iter().any(|p| p.admin))
-                {
+                let owner = p.auth.as_deref().is_some_and(|a| ADMINS.contains(&a));
+                if owner {
+                    r.set_player_role(p.id, "owner")?;
+                } else if p.auth.as_deref().is_some_and(|a| MODERADORES.contains(&a)) {
+                    r.set_player_role(p.id, "mod")?;
+                }
+                if owner || (ADMIN_AL_PRIMERO && !r.get_player_list().iter().any(|p| p.admin)) {
                     r.set_player_admin(p.id, true)?;
                 }
                 if EQUIPOS_AUTOMATICOS {

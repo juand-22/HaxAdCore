@@ -33,10 +33,14 @@ fn webrtc_room(headless: bool) -> Result<()> {
     host.events = host_tx;
     let mut filtered = false;
     let mut command_received = false;
+    let mut role_chat_received = false;
     let mut welcomed = false;
     if headless {
         let services = Arc::new(crate::headless::Services::default());
-        services.register_command("!hola".into(), Default::default(), Arc::new(|_, _, _| Ok(vec!["Hola".into()])));
+        services.register_command("!hola".into(), "hola".into(), Default::default(), Arc::new(|_, _, _| Ok(vec!["Hola".into()])));
+        services.role("mod").setprefix("[MOD]").color(0x00ff00)
+            .style(crate::Style::Bold).permissions(["hola"])?;
+        services.assign_role(1, "mod")?;
         *services.filter.lock().unwrap() = Some(Arc::new(|_, msg| msg != "!secret"));
         host.services = Some(services);
     }
@@ -99,6 +103,7 @@ fn webrtc_room(headless: bool) -> Result<()> {
                 host.command(json!({"cmd":"announce","text":"Welcome","target":1}))?;
                 guest.command(json!({"cmd":"chat","text":"!secret"}))?;
                 guest.command(json!({"cmd":"chat","text":"!hola Juan"}))?;
+                guest.command(json!({"cmd":"chat","text":"Buenas"}))?;
             }
             assert_eq!(guest.me, 1);
             guest.command(json!({"cmd":"team","id":1,"team":2}))?;
@@ -117,6 +122,16 @@ fn webrtc_room(headless: bool) -> Result<()> {
             }
         }
         for m in guest_rx.try_iter() {
+            assert_ne!(m["text"], "Buenas");
+            if let Some(text) = m["text"].as_str() {
+                assert!(!text.contains("!secret") && !text.contains("!hola Juan"));
+                if text.contains("Buenas") {
+                    assert_eq!(text, "[MOD]\u{2063} join: Buenas");
+                    assert_eq!(m["announcement"], json!([0x00ff00, 1]));
+                    assert!(!role_chat_received);
+                    role_chat_received = true;
+                }
+            }
             assert_ne!(m["text"], "!secret");
             assert_ne!(m["text"], "!hola Juan");
             if m["text"] == "Welcome" {
@@ -124,7 +139,7 @@ fn webrtc_room(headless: bool) -> Result<()> {
             }
         }
         if sent
-            && (!headless || (filtered && welcomed && command_received))
+            && (!headless || (filtered && welcomed && command_received && role_chat_received))
             && guest.tick > 0
             && guest.room.players[idx].input == 4
             && (!headless || guest.room.players[idx].admin == 1)

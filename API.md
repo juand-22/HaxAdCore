@@ -86,10 +86,73 @@ Funciona con `.reply(...)` y `.run(...)`, tanto en arreglos como en `vec![...]`.
 
 El límite se aplica a cada mensaje. Si alguno está vacío o supera el límite, se rechaza toda la lista antes del envío. Una lista dinámica vacía permite omitir la respuesta. Si ejecutas una acción con `?`, puedes devolver `Ok(vec![...])` para responder después.
 
+### Roles, permisos y prefijos de chat
+
+Define los roles antes de registrar los comandos. Termina cada definición con `.permissions(...)?`. Un rol puede tener permisos sin prefijo o un prefijo decorativo sin permisos.
+
+```rust
+use hax_ad_core::{RoomConfig, RoomEvent, Style};
+
+fn main() -> std::io::Result<()> {
+    let mut sala = RoomConfig::new("Mi sala").open()?;
+    sala.set_prefix("!")?;
+
+    sala.role("owner")
+        .setprefix("[OWNER]")
+        .color(0xFFD700)
+        .style(Style::Bold)
+        .permissions(["*"])?;
+
+    sala.role("mod")
+        .setprefix("[MOD]")
+        .color(0x80DFBC)
+        .style(Style::Bold)
+        .permissions(["pausa", "seguir"])?;
+
+    sala.role("vip").setprefix("[VIP]").color(0x87CEFA).permissions([])?;
+
+    sala.command("ping").run(|_, p, _| format!("{} ms", p.ping))?;
+    sala.command("pausa").requires_role(true).run(|s, _, _| s.pause_game(true))?;
+    sala.command("seguir").requires_role(true).run(|s, _, _| s.pause_game(false))?;
+    sala.command("iniciar").requires_role(true).run(|s, _, _| s.start_game())?;
+
+    sala.run(|sala, evento| {
+        match evento {
+            RoomEvent::RoomLink(link) => println!("{link}"),
+            RoomEvent::PlayerJoin(p) => match p.auth.as_deref() {
+                Some("AUTH_DEL_OWNER") => sala.set_player_role(p.id, "owner")?,
+                Some("AUTH_DEL_MOD") => sala.set_player_role(p.id, "mod")?,
+                Some("AUTH_DEL_VIP") => sala.set_player_role(p.id, "vip")?,
+                _ => {}
+            },
+            RoomEvent::CommandError(e) => eprintln!("{e}"),
+            _ => {}
+        }
+        Ok(())
+    })
+}
+```
+
+Sustituye los valores `AUTH_DEL_...` por identificadores verificados. Puedes consultarlos con `!auth` en [crear_sala.rs](examples/crear_sala.rs). El apodo y el texto de una insignia no acreditan identidad. Nunca uses un token de anfitrión como identificador.
+
+| Operación | Comportamiento |
+|---|---|
+| `.permissions(["pausa", "seguir"])` | Usa nombres exactos sin el prefijo de comando. `.permission("pausa")` registra un permiso. |
+| `.permissions(["*"])` | Permite cualquier comando protegido por rol. No concede administración nativa. |
+| `.requires_role(true)` | Comprueba el permiso antes de ejecutar la función. La denegación se comunica en privado. También se acepta `.requiere_role(true)`. |
+| Sin restricción o con `.requires_role(false)` | Cualquiera puede ejecutar el comando, salvo que se especifique `.admin_only()`. Al combinar ambos requisitos hay que cumplir los dos. |
+| `sala.set_player_role(id, "mod")?` | Asigna o sustituye el único rol de ese jugador en esta sala. El rol se elimina al salir. Vuelve a asignarlo al reconectar mediante `PlayerJoin`. |
+| `sala.get_player_role(id)` / `sala.has_permission(id, "pausa")` | Consulta el rol o sus permisos. El permiso de rol es independiente del acceso a comandos abiertos. |
+| `sala.clear_player_role(id)` | Quita tanto la insignia como los permisos del rol. |
+
+`sala.set_prefix("!")` controla cómo se escriben los comandos. `.setprefix("[MOD]")` configura el texto **antes del nombre** en el chat, por ejemplo **[MOD] Juan: Hola**. También puedes usar `.setprefix("[MOD]".color(0x00FF00).style(Style::Bold))` importando `MessageExt`. La insignia admite hasta 100 unidades UTF-16. Si se omite, los mensajes conservan el chat normal.
+
+Los mensajes con insignia viajan como un anuncio. HaxNative actualizado aplica el formato solo a la insignia. Otros clientes pueden aplicarlo a toda la línea. El anfitrión recibe el texto original en `PlayerChat` y el anuncio en `Announcement`. Los comandos registrados y el chat que bloquea `filter_chat` no se publican con prefijo.
+
 ### Expulsar por ID
 
 ```rust
-sala.command("kick").admin_only().run(|sala, jugador, args| {
+sala.command("kick").requires_role(true).run(|sala, jugador, args| {
     let Some(id) = args.first().and_then(|s| s.parse::<u32>().ok()) else {
         return Ok("Uso: !kick <id> [motivo]".to_string());
     };
@@ -105,15 +168,16 @@ sala.command("kick").admin_only().run(|sala, jugador, args| {
 })?;
 ```
 
-Con `!kick 7 juego sucio`, un administrador solicita expulsar al jugador 7 sin bloquear su regreso. El último parámetro de `kick` controla el bloqueo. La confirmación indica que la orden se encoló. Espera `RoomEvent::PlayerKicked` para comprobar la expulsión.
+Con `!kick 7 juego sucio`, un jugador con permiso de rol para `kick` solicita expulsar al jugador 7 sin bloquear su regreso. El último parámetro de `kick` controla el bloqueo. La confirmación indica que la orden se encoló. Espera `RoomEvent::PlayerKicked` para comprobar la expulsión.
 
-**Permisos.** Las acciones se ejecutan con la autoridad del anfitrión. Añade `.admin_only()` a cada comando de moderación. Antes de ejecutar la función se comprueba el estado del jugador. Si carece de permisos recibe un aviso privado, incluso si la respuesta está marcada como pública. Evita conceder administración automática a todos los visitantes.
+**Permisos.** Las acciones se ejecutan con la autoridad del anfitrión. Protege cada comando de moderación con `.requires_role(true)` o `.admin_only()` según corresponda. Antes de ejecutar la función se comprueba el estado del jugador. Si carece de permisos recibe un aviso privado, incluso si la respuesta está marcada como pública. Evita conceder administración automática a todos los visitantes.
 
 ### Formato y visibilidad
 
 | Opción | Efecto |
 |---|---|
-| `.admin_only()` | Restringe el uso a administradores. Sin esta opción cualquiera puede activar el comando. |
+| `.admin_only()` | Exige administración nativa. |
+| `.requires_role(true)` | Exige el permiso del comando en el rol. Si no hay restricciones, cualquiera puede usarlo. |
 | `.public()` | Todos reciben la respuesta. Evita publicar identificadores privados. |
 | `.color(0xFFD700)` | Color RGB entre 0x000000 y 0xFFFFFF. |
 | `.style(Style::Bold)` | Admite Normal, Bold, Italic, Small, SmallBold y SmallItalic. |

@@ -313,6 +313,20 @@ impl Session {
                                     return Ok(());
                                 }
                             }
+                            let name = self.room.index(pid.into())
+                                .and_then(|i| self.room.players[i].name.as_deref())
+                                .unwrap_or_default();
+                            if let Some((line, color, style)) = s.role_chat(pid.into(), name, &text) {
+                                // Keep the original PlayerChat for room logic. Broadcast only
+                                // the decorated line, after command handling and chat filtering.
+                                self.emit(json!({"event":"chat","by":pid,"text":text}));
+                                let mut w = W::tag(0);
+                                w.text(&line);
+                                w.put(color);
+                                w.put(style);
+                                w.put(crate::Sound::Chat as u8);
+                                return self.submit(0, w.0, 0);
+                            }
                         }
                     }
                     if data[0] == 3 {

@@ -350,6 +350,7 @@ impl RoomHost {
         let old = &self.state;
         for p in &old.players {
             if !next.players.iter().any(|n| n.id == p.id) {
+                self.services.clear_role(p.id);
                 self.pending.push_back(RoomEvent::PlayerLeave(p.clone()));
             }
         }

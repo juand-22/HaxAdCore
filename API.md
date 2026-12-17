@@ -1,0 +1,134 @@
+# HaxAdCore · Guía de salas en Rust
+
+Empieza con [el ejemplo mínimo](examples/simple.rs) o modifica [el servidor configurable](examples/crear_sala.rs). Esta tabla relaciona la [API Headless oficial](https://github.com/haxball/haxball-issues/wiki/Headless-Host) usada por [haxball.js](https://github.com/mertushka/haxball.js/) con su equivalente en Rust.
+
+## Del primer comando al primer evento
+
+```rust
+use hax_ad_core::{RoomConfig, RoomEvent, Team};
+
+fn main() -> std::io::Result<()> {
+    let mut sala = RoomConfig::new("Entrenamiento").players(10).open()?;
+    sala.set_default_stadium("Big")?;
+    sala.set_score_limit(5)?;
+    sala.set_time_limit(0)?;
+    sala.filter_chat(|_, texto| !texto.starts_with('!'));
+    sala.run(|sala, evento| {
+        match evento {
+            RoomEvent::RoomLink(url) => println!("{url}"),
+            RoomEvent::PlayerJoin(p) => {
+                sala.send_announcement("Usa !rojo para jugar", Some(p.id), None)?;
+            }
+            RoomEvent::PlayerChat { player, text } if text == "!rojo" => {
+                sala.set_player_team(player.id, Team::Red)?;
+            }
+            RoomEvent::PlayerChat { player, text } if player.admin && text == "!iniciar" => {
+                sala.start_game()?;
+            }
+            _ => {}
+        }
+        Ok(())
+    })
+}
+```
+
+El anfitrión procesa las órdenes en un hilo separado. Tras una modificación, usa `sala.sync()?` para esperar las órdenes anteriores antes de leer el resultado. También puedes esperar el evento correspondiente. Un envío correcto confirma que se encoló la orden. Revisa `CommandError` para errores posteriores.
+
+`run` consume eventos en orden. `next_event` espera un solo evento. `listen` imprime el enlace y los errores cuando no necesitas lógica propia. `close` termina la sala. Evita bloquear el manejador con operaciones largas.
+
+## Configuración
+
+| Headless | HaxAdCore |
+|---|---|
+| HBInit | `hb_init(config)?` o `RoomConfig::new("Nombre").open()?` |
+| roomName, playerName | `room_name`, `player_name` |
+| maxPlayers, public | `max_players` de 1 a 30 y `public`. También `.players(12).public(true)` |
+| noPlayer | `no_player` vale true por defecto. El anfitrión conserva su autoridad sin ocupar plaza |
+| password | `.password("clave")` o `password: Some(...)`. El lanzador usa HAXBALL_PASSWORD |
+| token | `.open()` lee HAXBALL_TOKEN si no se proporcionó `.token(...)`. `hb_init` usa el valor de la configuración |
+| geo | `geo: hax_ad_core::directory::Location::new("ec", -0.18, -78.47)` |
+| Pruebas sin Internet | `RoomConfig::new("Local").local()?` simula sin publicar ni admitir conexiones externas |
+
+## Métodos de RoomHost
+
+| Headless | Uso en Rust |
+|---|---|
+| sendChat | `send_chat("Hola", None)` requiere anfitrión visible. Para mensajes privados usa `Some(id)` |
+| sendAnnouncement | `send_announcement("Hola", None, Some(0x55ffaa))` o `announce("Hola", Some(id), None, Style::Bold, Sound::Silent)` |
+| setPlayerAdmin | `set_player_admin(id, true)` |
+| setPlayerTeam | `set_player_team(id, Team::Red)`. También Blue y Spectators |
+| kickPlayer | `kick(id, "Motivo", true)` bloquea. `kick_player(id)` solo expulsa |
+| clearBan, clearBans | `clear_ban(id)` o `clear_bans()` |
+| setScoreLimit, setTimeLimit | `set_score_limit(5)`, `set_time_limit(3)`. Minutos, cero desactiva el límite |
+| setCustomStadium | `set_custom_stadium_json(texto)` para JSON5 o `set_custom_stadium("mapas/futsal.hbs")` para archivo |
+| setDefaultStadium | `set_default_stadium("Classic")`. Consulta `headless::STADIUMS`. Cambia de mapa con el partido detenido |
+| setTeamsLock | `set_teams_lock(true)` |
+| setTeamColors | `set_team_colors(Team::Red, 45., 0xffffff, &[0xaa0033, 0x222222])`. Ángulo en grados y hasta tres franjas RGB |
+| startGame, stopGame, pauseGame | `start_game()`, `stop_game()`, `pause_game(true)` y `pause_game(false)` |
+| getPlayer, getPlayerList | `get_player(id)` devuelve Option. `get_player_list()` devuelve una lista de solo lectura |
+| getScores | `get_scores()` devuelve Option con red, blue, time, score_limit y time_limit. Los tiempos de Scores se expresan en segundos |
+| getBallPosition | `get_ball_position()` devuelve Option con x e y |
+| startRecording, stopRecording | `start_recording()?` y `stop_recording()?` devuelven el resultado de inicio y los bytes HBR2 opcionales, respectivamente |
+| setPassword | `set_password(Some("clave"))` o `set_password(None)` |
+| setRequireRecaptcha | `set_require_recaptcha(true)` solicita el cambio al servicio online. No hay confirmación del servidor en la API local |
+| reorderPlayers | `reorder_players(&[3, 2], true)` desplaza esos jugadores al principio. false los coloca al final |
+| setKickRateLimit | `set_kick_rate_limit(2, 4, 5)` fija mínimo, ritmo y ráfaga |
+| setPlayerAvatar | `set_player_avatar(id, Some("⚽"))` o `set_player_avatar(id, None)`. Máximo de dos unidades UTF-16 |
+| getDiscCount, getDiscProperties | `get_disc_count()`, `get_disc_properties(0)`. El índice cero suele ser el balón |
+| getPlayerDiscProperties | `get_player_disc_properties(id)`. Un espectador no tiene disco |
+| setDiscProperties, setPlayerDiscProperties | `set_disc_properties(0, parche)` o `set_player_disc_properties(id, parche)` |
+| InputFlags, CollisionFlags | `input_flags::KICK`, `collision_flags::BALL`, `collision_flags::WALL`. Combina con el operador binario OR |
+
+Los métodos que emiten comandos devuelven `io::Result`. Usa `?` para propagar errores. Los bloqueos duran la sesión y se aplican por conexión o identidad verificada. Una conexión puede corresponder a varios jugadores de una misma red. No uses un apodo como prueba de identidad.
+
+## Ejemplo de física y grabación
+
+```rust
+use hax_ad_core::{DiscPatch, RoomConfig};
+
+fn main() -> std::io::Result<()> {
+    let mut sala = RoomConfig::new("Prueba").local()?;
+    sala.start_recording()?;
+    sala.start_game()?;
+    sala.set_disc_properties(0, DiscPatch {
+        x: Some(0.), y: Some(0.), xspeed: Some(2.),
+        ..Default::default()
+    })?;
+    sala.sync()?;
+    println!("{:?}", sala.get_ball_position());
+    sala.stop_game()?;
+    if let Some(bytes) = sala.stop_recording()? {
+        std::fs::write("partida.hbr2", bytes)?;
+    }
+    sala.close()
+}
+```
+
+`DiscPatch` conserva las propiedades que omitas. Admite x, y, xspeed, yspeed, xgravity, ygravity, radius, b_coeff, inv_mass, damping, color, c_mask y c_group. La simulación usa doble precisión y los cambios de propiedades viajan con la precisión del protocolo. Usa `DiscPatch::at(x, y)` para cambiar solo la posición.
+
+## Eventos
+
+| Callback de referencia | RoomEvent |
+|---|---|
+| onRoomLink | RoomLink |
+| onPlayerJoin, onPlayerLeave | PlayerJoin, PlayerLeave |
+| onPlayerAdminChange, onPlayerTeamChange | PlayerAdminChange, PlayerTeamChange |
+| onPlayerKicked | PlayerKicked con ID, motivo, bloqueo y autor. Se emite después de PlayerLeave |
+| onPlayerChat | PlayerChat y `filter_chat` antes de la difusión |
+| onPlayerInput, onPlayerActivity | PlayerInput con entrada anterior y actual, PlayerActivity |
+| onPlayerBallKick, onTeamGoal | PlayerBallKick con ID y TeamGoal con equipo y marcador |
+| onGameStart, onGameStop | GameStart, GameStop |
+| onGamePause, onGameUnpause | Pause con paused en true o false |
+| onGameTick | GameTick al activar `enable_ticks(true)`. Los avisos se agrupan si tu código tarda más de un paso |
+| onPositionsReset, onTeamVictory | PositionsReset, TeamVictory |
+| onStadiumChange | StadiumChange |
+| onKickRateLimitSet | KickRateLimitSet |
+| onTeamsLockChange | TeamsLockChange |
+
+`event_actor_id()` identifica al autor del último evento entregado si está disponible. El ID cero representa al anfitrión. Los eventos automáticos pueden no tener autor. Los datos de Player incluyen id, name, admin, team, input, position, ping, avatar, flag, auth y conn. No compartas identificadores privados en el chat público.
+
+El filtro recibe ID y texto y debe ser rápido. Devuelve false para impedir la difusión. El anfitrión recibe el evento incluso al ocultar un comando. Usa `clear_chat_filter()` para quitar el filtro. Los eventos del anfitrión no dependen del renderizado ni de la extrapolación del cliente.
+
+## Alcance
+
+Los nombres y tipos son de Rust. La referencia emplea callbacks de JavaScript. HaxAdCore utiliza una cola de eventos y un transporte WebRTC nativo. Las opciones específicas del módulo Node para inyectar otra implementación WebRTC o un proxy HTTP no forman parte de esta versión. La interoperabilidad de una sala publicada, reCAPTCHA y las políticas del servicio requieren verificación con un token real.

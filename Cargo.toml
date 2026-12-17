@@ -1,0 +1,29 @@
+[package]
+name = "HaxAdCore"
+version = "0.3.0"
+edition = "2021"
+publish = false
+description = "Native room directory, WebRTC, match simulation and HBR2 replay engine"
+
+[lib]
+name = "hax_ad_core"
+
+[dependencies]
+crossbeam-channel = "0.5"
+bytes = "1"
+cesu8 = "1.1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
+webrtc = { path = "vendor/webrtc", features = ["data-only"] }
+tokio = {version="1", features=["rt-multi-thread","sync","time","net","macros"]}
+tokio-tungstenite = {version="0.28",features=["native-tls"]}
+futures-util = "0.3"
+flate2 = "1"
+p256 = {version="0.13",features=["ecdsa","jwk"]}
+json5 = "0.4"
+base64 = "0.22"
+
+[profile.release]
+opt-level = 2
+

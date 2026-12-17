@@ -1,0 +1,4 @@
+/target/
+/auth.key
+*.hbr2
+!src/engine/legacy-test.hbr2

@@ -169,42 +169,119 @@ impl<'a> std::ops::Deref for CommandArgs<'a> {
     }
 }
 
+/// Una respuesta con ajustes opcionales que prevalecen sobre los del comando.
+#[derive(Clone, Debug)]
+pub struct CommandMessage {
+    text: String,
+    color: Option<u32>,
+    style: Option<Style>,
+    sound: Option<Sound>,
+}
+impl<T: Into<String>> From<T> for CommandMessage {
+    fn from(text: T) -> Self {
+        Self {
+            text: text.into(),
+            color: None,
+            style: None,
+            sound: None,
+        }
+    }
+}
+impl CommandMessage {
+    fn format(&self, base: ReplyFormat) -> ReplyFormat {
+        ReplyFormat {
+            color: self.color.or(base.color),
+            style: self.style.or(base.style),
+            sound: self.sound.or(base.sound),
+            ..base
+        }
+    }
+    fn valid(&self, room: &RoomHost, base: ReplyFormat) -> bool {
+        !self.text.is_empty()
+            && self.color.is_none_or(|rgb| rgb <= 0xffffff)
+            && self.text.encode_utf16().count() <= self.format(base).limit(room)
+    }
+}
+
+/// Importa este trait para aplicar formato a un literal o al resultado de `format!`.
+///
+/// ```rust
+/// # fn main() -> std::io::Result<()> {
+/// use hax_ad_core::{MessageExt, RoomConfig, Sound, Style};
+/// let mut sala = RoomConfig::new("Prueba").local()?;
+/// sala.command("!", "discord").run(|_, p, _| [
+///     format!("¡Hola {}!", p.name).color(0x00ff00).style(Style::Bold).sound(Sound::Chat),
+///     "Únete a nuestro Discord".color(0xffd700).style(Style::Italic).sound(Sound::Silent),
+/// ])?;
+/// sala.close()
+/// # }
+/// ```
+pub trait MessageExt: Into<CommandMessage> + Sized {
+    fn color(self, rgb: u32) -> CommandMessage {
+        CommandMessage {
+            color: Some(rgb),
+            ..self.into()
+        }
+    }
+    fn style(self, style: Style) -> CommandMessage {
+        CommandMessage {
+            style: Some(style),
+            ..self.into()
+        }
+    }
+    fn sound(self, sound: Sound) -> CommandMessage {
+        CommandMessage {
+            sound: Some(sound),
+            ..self.into()
+        }
+    }
+}
+impl MessageExt for String {}
+impl MessageExt for &str {}
+impl MessageExt for &String {}
+impl MessageExt for CommandMessage {}
+
 /// Cada texto se envía por separado, en orden. Una acción sin texto no envía mensajes.
 pub trait CommandOutput {
-    fn into_reply(self) -> io::Result<Vec<String>>;
+    fn into_reply(self) -> io::Result<Vec<CommandMessage>>;
 }
-impl CommandOutput for String {
-    fn into_reply(self) -> io::Result<Vec<String>> {
+impl CommandOutput for CommandMessage {
+    fn into_reply(self) -> io::Result<Vec<CommandMessage>> {
         Ok(vec![self])
     }
 }
+impl CommandOutput for String {
+    fn into_reply(self) -> io::Result<Vec<CommandMessage>> {
+        Ok(vec![self.into()])
+    }
+}
 impl CommandOutput for &str {
-    fn into_reply(self) -> io::Result<Vec<String>> {
+    fn into_reply(self) -> io::Result<Vec<CommandMessage>> {
         self.to_owned().into_reply()
     }
 }
 impl CommandOutput for &String {
-    fn into_reply(self) -> io::Result<Vec<String>> {
+    fn into_reply(self) -> io::Result<Vec<CommandMessage>> {
         self.as_str().into_reply()
     }
 }
-impl<T: Into<String>, const N: usize> CommandOutput for [T; N] {
-    fn into_reply(self) -> io::Result<Vec<String>> {
+impl<T: Into<CommandMessage>, const N: usize> CommandOutput for [T; N] {
+    fn into_reply(self) -> io::Result<Vec<CommandMessage>> {
         Ok(self.into_iter().map(Into::into).collect())
     }
 }
-impl<T: Into<String>> CommandOutput for Vec<T> {
-    fn into_reply(self) -> io::Result<Vec<String>> {
+impl<T: Into<CommandMessage>> CommandOutput for Vec<T> {
+    fn into_reply(self) -> io::Result<Vec<CommandMessage>> {
         Ok(self.into_iter().map(Into::into).collect())
     }
 }
 impl CommandOutput for () {
-    fn into_reply(self) -> io::Result<Vec<String>> {
+    fn into_reply(self) -> io::Result<Vec<CommandMessage>> {
         Ok(Vec::new())
     }
 }
 impl<T: CommandOutput> CommandOutput for io::Result<T> {
-    fn into_reply(self) -> io::Result<Vec<String>> {
+    fn into_reply(self) -> io::Result<Vec<CommandMessage>> {
         self?.into_reply()
     }
 }
@@ -262,14 +339,9 @@ impl CommandBuilder<'_> {
     /// ```
     pub fn reply(self, reply: impl CommandOutput) -> io::Result<()> {
         let messages = reply.into_reply()?;
-        let limit = self.format.limit(self.room);
-        if messages.is_empty()
-            || messages
-                .iter()
-                .any(|m| m.is_empty() || m.encode_utf16().count() > limit)
-        {
+        if messages.is_empty() || messages.iter().any(|m| !m.valid(self.room, self.format)) {
             return Err(invalid(
-                "La respuesta está vacía o supera el límite del formato",
+                "Texto vacío, longitud excesiva o color RGB inválido",
             ));
         }
         self.run(move |_, _, _| messages.clone())
@@ -303,7 +375,7 @@ impl CommandBuilder<'_> {
     }
 }
 
-type Reply = Arc<dyn Fn(&RoomHost, &Player, &str) -> io::Result<Vec<String>> + Send + Sync>;
+type Reply = Arc<dyn Fn(&RoomHost, &Player, &str) -> io::Result<Vec<CommandMessage>> + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct Services {
     commands: Mutex<std::collections::HashMap<String, (ReplyFormat, Reply)>>,
@@ -380,20 +452,17 @@ impl RoomHost {
                     return Ok(());
                 }
             };
-            let limit = format.limit(self);
-            if messages
-                .iter()
-                .any(|m| m.is_empty() || m.encode_utf16().count() > limit)
-            {
+            if messages.iter().any(|m| !m.valid(self, format)) {
                 self.pending.push_back(RoomEvent::CommandError(format!(
                     "Respuesta inválida para {key}"
                 )));
                 return Ok(());
             }
             let target = (!format.public).then_some(id);
-            let native_chat = format.native_chat(self);
             for message in messages {
-                if native_chat {
+                let format = message.format(format);
+                let message = message.text;
+                if format.native_chat(self) {
                     self.send_chat(&message, target)?;
                 } else {
                     let message = if format.chat {
@@ -608,6 +677,52 @@ impl RoomConfig {
 #[cfg(test)]
 mod command_tests {
     use super::*;
+
+    #[test]
+    fn per_message_format_overrides_only_explicit_fields() -> io::Result<()> {
+        let mut room = RoomConfig::new("Formato").local()?;
+        room.state.players.push(serde_json::from_value(json!({
+            "id":7,"name":"Ana","team":0,"admin":false,"ping":20,"flag":"","avatar":""
+        }))?);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        room.core.commands = tx;
+        room.pending.items.clear();
+        room.command("!", "discord")
+            .color(0x123456)
+            .style(Style::Bold)
+            .sound(Sound::Chat)
+            .run(|_, p, _| {
+                vec![
+                    format!("Hola {}", p.name)
+                        .color(0xff00)
+                        .sound(Sound::Notification),
+                    "Discord".style(Style::Italic).sound(Sound::Silent),
+                    "Fin".into(),
+                ]
+            })?;
+        room.reply_to_command(7, "!discord")?;
+        for (text, color, style, sound) in [
+            ("Hola Ana", 0xff00, Style::Bold, Sound::Notification),
+            ("Discord", 0x123456, Style::Italic, Sound::Silent),
+            ("Fin", 0x123456, Style::Bold, Sound::Chat),
+        ] {
+            assert_eq!(
+                rx.try_recv().unwrap(),
+                json!({"cmd":"announce","target":7,
+                "text":text,"color":color,"style":style as u8,"sound":sound as u8})
+            );
+        }
+        assert!(room
+            .command("!", "bad")
+            .reply("Inválido".color(0x1000000))
+            .is_err());
+        room.command("!", "bad")
+            .run(|_, _, _| ["a".color(0), "b".color(0x1000000)])?;
+        room.reply_to_command(7, "!bad")?;
+        assert!(rx.is_empty());
+        assert!(matches!(room.next_event()?, RoomEvent::CommandError(_)));
+        Ok(())
+    }
 
     #[test]
     fn multiple_replies_keep_order_format_and_scope() -> io::Result<()> {

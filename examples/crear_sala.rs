@@ -1,4 +1,4 @@
-use hax_ad_core::{RoomConfig, RoomEvent, Sound, Style, Team};
+use hax_ad_core::{MessageExt, RoomConfig, RoomEvent, Sound, Style, Team};
 use std::{
     env, fs, io,
     path::Path,
@@ -55,9 +55,14 @@ fn main() -> io::Result<()> {
         .color(0xffd700)
         .style(Style::Bold)
         .reply([
-            "Comandos: !auth · !ping · !players · !sumar <a> <b> · !marcador",
-            "Admin: !iniciar · !pausa · !seguir · !detener",
-            "Expulsar: !kick <id> [motivo]",
+            "Comandos: !auth · !ping · !players · !sumar <a> <b> · !marcador".sound(Sound::Chat),
+            "Admin: !iniciar · !pausa · !seguir · !detener"
+                .color(0x80dfbc)
+                .sound(Sound::Silent),
+            "Expulsar: !kick <id> [motivo]"
+                .color(0x87cefa)
+                .style(Style::Italic)
+                .sound(Sound::Silent),
         ])?;
     room.command("!", "ping")
         .color(0x80dfbc)

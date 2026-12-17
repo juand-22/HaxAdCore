@@ -234,7 +234,26 @@ sala.command("!", "perfil").run(|_, jugador, _| {
 })?;
 ```
 
-Cada elemento se envía como un mensaje independiente, en el orden de la lista. Todos comparten formato y destinatario. Por defecto solo los ve quien escribió el comando. Puedes usar `.public()` o `.message()` como en las respuestas de una línea.
+Cada elemento se envía como un mensaje independiente, en el orden de la lista. Todos comparten destinatario. Por defecto solo los ve quien escribió el comando. Puedes usar `.public()` o `.message()` como en las respuestas de una línea.
+
+### Formato por mensaje
+
+Importa `MessageExt` para aplicar color, estilo o sonido a cada `format!(...)` o texto fijo. Cada línea hereda los ajustes del comando que no cambies explícitamente.
+
+```rust
+use hax_ad_core::{MessageExt, Sound, Style};
+
+sala.command("!", "discord").run(|_, player, _| {
+    [
+        format!("¡Hola {}!", player.name)
+            .color(0x00FF00).style(Style::Bold).sound(Sound::Chat),
+        "Únete a nuestro Discord: https://discord.gg/tu-enlace"
+            .color(0xFFD700).style(Style::Italic).sound(Sound::Silent),
+    ]
+})?;
+```
+
+Funciona con `.reply(...)` y `.run(...)`, tanto en arreglos como en `vec![...]`. Si mezclas mensajes personalizados y líneas sin cambios, convierte cada línea sin formato con `"Texto".into()` o `format!("ID: {}", player.id).into()` para que todos los elementos sean del tipo `CommandMessage`.
 
 El límite se aplica a cada mensaje. Si alguno está vacío o supera el límite, se rechaza toda la lista antes del envío. Una lista dinámica vacía permite omitir la respuesta. Si ejecutas una acción con `?`, puedes devolver `Ok(vec![...])` para responder después.
 

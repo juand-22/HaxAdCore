@@ -27,6 +27,14 @@ fn main() -> io::Result<()> {
     }
     // Enable only in a trusted room. Otherwise the first visitor would control it.
     let auto_admin = env::var("HAXBALL_AUTO_ADMIN").as_deref() == Ok("1");
+    room.command("!", "ayuda")
+        .reply("Comandos de admin: !iniciar y !detener")?;
+    room.command("!", "iniciar")
+        .admin_only()
+        .run(|s, _, _| s.start_game())?;
+    room.command("!", "detener")
+        .admin_only()
+        .run(|s, _, _| s.stop_game())?;
     room.run(|room, event| {
         match event {
             RoomEvent::RoomLink(link) => println!("Enlace de sala: {link}"),
@@ -45,18 +53,6 @@ fn main() -> io::Result<()> {
                     }
                 }
             }
-            RoomEvent::PlayerChat { player, text } if text == "!ayuda" => {
-                room.send_announcement(
-                    "Comandos de admin: !iniciar y !detener",
-                    Some(player.id),
-                    None,
-                )?;
-            }
-            RoomEvent::PlayerChat { player, text } if player.admin => match text.as_str() {
-                "!iniciar" => room.start_game()?,
-                "!detener" => room.stop_game()?,
-                _ => {}
-            },
             RoomEvent::GameStart if local => {
                 println!(
                     "Local OK | {} | {} goles | {} min | {} jugadores",

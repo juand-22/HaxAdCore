@@ -4,116 +4,117 @@ Empieza con [el ejemplo mínimo](examples/simple.rs) o modifica [el servidor con
 
 ## Comandos rápidos
 
-Registra los comandos después de abrir la sala y antes de llamar a `sala.listen()` o `sala.run(...)`. Por defecto, cada jugador recibe su respuesta en privado.
+Usa `sala.command(prefijo, nombre)` para todos los comandos. Regístralos antes de `sala.listen()` o `sala.run(...)`. La respuesta predeterminada es un **anuncio privado** para quien escribió el comando. El texto del comando queda oculto.
 
-| Método | Úsalo para | Ejemplo en el chat |
-|---|---|---|
-| `command()` | Devolver siempre el mismo mensaje | `!reglas` |
-| `command_with()` | Leer el texto completo y los datos del jugador | `::saluda Ana María` |
-| `command_args()` | Validar varias palabras o números por separado | `!test Carlos 20 Ecuador` |
-
-Los tres métodos devuelven `std::io::Result<()>`. Usa `?` al registrarlos. Puedes pegar los siguientes bloques juntos en la misma función, con `sala` ya abierta.
-
-### `command()` · Respuesta fija
-
-Registra un mensaje privado para quien escriba el comando. Acepta `&str` o `String` e ignora los argumentos adicionales. Para variar la respuesta según el jugador, usa `command_with`.
+### Respuestas y acciones
 
 ```rust
-sala.command("!", "reglas", "Respeta a los demás y juega limpio.")?;
-```
+use hax_ad_core::{Sound, Style, Team};
 
-Al escribir `!reglas`, el jugador recibe «Respeta a los demás y juega limpio».
+// Texto fijo.
+sala.command("!", "ayuda").reply("Prueba !ping, !eco o !rojo")?;
 
-### `command_with()` · Texto completo
+// Respuesta dinámica con color y estilo.
+sala.command("!", "ping").color(0xFFD700).style(Style::Bold)
+    .sound(Sound::Silent)
+    .run(|_, jugador, _| format!("{} ms", jugador.ping))?;
 
-La función recibe `&Player` y `&str` y devuelve un `String` privado. El texto excluye el comando y los espacios de los extremos, pero conserva los espacios interiores. Si falta el texto, recibe `""`.
-
-```rust
-sala.command_with("::", "saluda", |jugador, texto| {
-    let nombre = if texto.is_empty() { jugador.name.as_str() } else { texto };
-    format!("¡Hola, {nombre}!")
+// Texto completo y argumentos separados.
+sala.command("!", "eco").run(|_, jugador, args| {
+    format!("{} escribió {}", jugador.name, args.text())
 })?;
-```
-
-`::saluda Ana María` devuelve «¡Hola, Ana María!». Si Juan escribe `::saluda`, recibe «¡Hola, Juan!».
-
-### `command_args()` · Argumentos separados
-
-La función recibe `&Player` y `&[&str]` y devuelve un `String` privado. Los espacios y las tabulaciones separan palabras. El comando queda fuera de la lista. Sin argumentos se recibe `[]`. Las comillas son literales.
-
-```rust
-sala.command_args("!", "test", |jugador, args| {
-    let [nombre, edad, pais] = args else {
-        return "Uso: !test <nombre> <edad> <país>".into();
+sala.command("!", "test").run(|_, _, args| {
+    let [nombre, edad, pais] = args.as_slice() else {
+        return "Uso: !test <nombre> <edad> <país>".to_string();
     };
-    format!("{} escribió {nombre}, {edad}, {pais}", jugador.name)
+    format!("{nombre}, {edad}, {pais}")
+})?;
+
+// La acción devuelve io::Result<()>, así que no se añade otro mensaje.
+sala.command("!", "rojo").run(|sala, jugador, _| {
+    sala.set_player_team(jugador.id, Team::Red)
+})?;
+sala.command("!", "iniciar").admin_only().run(|sala, _, _| sala.start_game())?;
+```
+
+`.reply(texto)` registra una respuesta fija. `.run(|sala, jugador, args| ...)` registra una función que recibe `&RoomHost`, `&Player` y `CommandArgs`. Puedes consultar el marcador, cambiar equipos, pausar o expulsar. Para enviar un anuncio devuelve un `String` o una cadena literal. Para combinar acciones con una respuesta usa `?` y devuelve `Ok(format!(...))`. Un error de la acción genera `RoomEvent::CommandError`.
+
+Con `!test Carlos 20 Ecuador`, `args.first()` devuelve `Some(&"Carlos")`, `args.get(1)` devuelve `Some(&"20")` y `args.len()` vale 3. `args.text()` conserva los espacios interiores. `args.as_slice()` separa por espacios y tabulaciones, sin interpretar comillas. Comprueba la cantidad de argumentos antes de usar índices.
+
+### Varios mensajes en un comando
+
+Pasa una lista a `.reply()` para enviar mensajes fijos. Con `.run()` puedes construir una lista distinta para cada jugador.
+
+```rust
+sala.command("!", "menu").color(0xFFD700).reply([
+    "Comandos disponibles",
+    "!ping · Consulta tu latencia",
+    "!perfil · Consulta tus datos",
+])?;
+
+sala.command("!", "perfil").run(|_, jugador, _| {
+    vec![
+        format!("Nombre: {}", jugador.name),
+        format!("ID: {}", jugador.id),
+        format!("Ping: {} ms", jugador.ping),
+    ]
 })?;
 ```
 
-`!test Carlos 20 Ecuador` entrega `["Carlos", "20", "Ecuador"]`. El patrón exige exactamente tres argumentos. Para argumentos opcionales usa `args.first()` o `args.get(1)`.
+Cada elemento se envía como un mensaje independiente, en el orden de la lista. Todos comparten formato y destinatario. Por defecto solo los ve quien escribió el comando. Puedes usar `.public()` o `.message()` como en las respuestas de una línea.
 
-### Color, estilo, sonido y destinatario
+El límite se aplica a cada mensaje. Si alguno está vacío o supera el límite, se rechaza toda la lista antes del envío. Una lista dinámica vacía permite omitir la respuesta. Si ejecutas una acción con `?`, puedes devolver `Ok(vec![...])` para responder después.
 
-Usa `sala.announcement()` o `sala.message()` antes de cualquiera de los tres métodos. La respuesta solo llega a quien escribió el comando, salvo que añadas `.public()`. El texto del comando sigue oculto. Los comandos anteriores conservan su anuncio privado predeterminado.
+### Expulsar por ID
 
 ```rust
-use hax_ad_core::{Sound, Style};
-
-// Anuncio privado dorado, en negrita y con notificación.
-sala.announcement()
-    .color(0xFFD700)
-    .style(Style::Bold)
-    .sound(Sound::Notification)
-    .command("!", "ayuda", "Prueba !ping o !saludar")?;
-
-// Anuncio privado sin sonido.
-sala.announcement().color(0x80DFBC).sound(Sound::Silent)
-    .command_with("!", "ping", |p, _| format!("Tu ping es de {} ms", p.ping))?;
-
-// Toda la sala recibe el saludo.
-sala.announcement().public().color(0x87CEFA)
-    .command_args("!", "saludar", |p, args| {
-        let nombre = args.first().copied().unwrap_or("todos");
-        format!("{} saluda a {nombre}", p.name)
-    })?;
+sala.command("!", "kick").admin_only().run(|sala, jugador, args| {
+    let Some(id) = args.first().and_then(|s| s.parse::<u32>().ok()) else {
+        return Ok("Uso: !kick <id> [motivo]".to_string());
+    };
+    if id == 0 || id == jugador.id || sala.get_player(id).is_none() {
+        return Ok("Jugador inválido".to_string());
+    }
+    let motivo = args[1..].join(" ");
+    if motivo.encode_utf16().count() > 100 {
+        return Ok("El motivo supera las 100 unidades UTF-16.".to_string());
+    }
+    sala.kick(id, &motivo, false)?;
+    Ok(format!("Expulsión solicitada para {id}"))
+})?;
 ```
 
-| Opción | Valores |
+Con `!kick 7 juego sucio`, un administrador solicita expulsar al jugador 7 sin bloquear su regreso. El último parámetro de `kick` controla el bloqueo. La confirmación indica que la orden se encoló. Espera `RoomEvent::PlayerKicked` para comprobar la expulsión.
+
+**Permisos.** Las acciones se ejecutan con la autoridad del anfitrión. Añade `.admin_only()` a cada comando de moderación. Antes de ejecutar la función se comprueba el estado del jugador. Si carece de permisos recibe un aviso privado, incluso si la respuesta está marcada como pública. Evita conceder administración automática a todos los visitantes.
+
+### Formato y visibilidad
+
+| Opción | Efecto |
 |---|---|
-| `.color(rgb)` | `0x000000` a `0xFFFFFF`. Sin este ajuste se usa el color del cliente. |
-| `.style(...)` | `Style::Normal` por defecto, `Bold`, `Italic`, `Small`, `SmallBold` o `SmallItalic`. |
-| `.sound(...)` | `Sound::Chat` por defecto, `Sound::Silent` o `Sound::Notification`. |
-| `.public()` | Difunde la respuesta a todos. Funciona con anuncios y mensajes. |
-
-### Mensajes con anfitrión invisible
-
-`sala.message()` acepta `.color()`, `.style()` y `.sound()` con los tres métodos de comandos. Cuando el anfitrión es invisible o eliges cualquiera de esos ajustes, la biblioteca envía un anuncio con el nombre del remitente delante del texto. Con la configuración predeterminada, el jugador verá **Servidor: ¡Hola!**. Puedes cambiar el nombre con `config.player_name` antes de abrir la sala.
+| `.admin_only()` | Restringe el uso a administradores. Sin esta opción cualquiera puede activar el comando. |
+| `.public()` | Todos reciben la respuesta. Evita publicar identificadores privados. |
+| `.color(0xFFD700)` | Color RGB entre 0x000000 y 0xFFFFFF. |
+| `.style(Style::Bold)` | Admite Normal, Bold, Italic, Small, SmallBold y SmallItalic. |
+| `.sound(Sound::Silent)` | Admite Silent, Chat y Notification. El valor predeterminado es Chat. |
+| `.message()` | Añade el remitente. Con anfitrión visible y sin formato usa el chat normal. Con anfitrión oculto o formato usa un anuncio con el nombre. |
 
 ```rust
-use hax_ad_core::{RoomConfig, Sound, Style};
-
-let mut config = RoomConfig::new("Mi sala");
-config.player_name = "Árbitro".into();
-let mut sala = config.open()?;
-sala.message().color(0x00FF00).style(Style::Bold).sound(Sound::Notification)
-    .command("!", "hola", "¡Hola!")?;
-sala.message().sound(Sound::Silent)
-    .command_with("!", "ping", |p, _| format!("Tu ping es de {} ms", p.ping))?;
-sala.message().public().color(0xFFD700)
-    .command_args("!", "saludo", |_, args| {
-        format!("¡Hola, {}!", args.first().copied().unwrap_or("equipo"))
-    })?;
-sala.listen()
+sala.command("/", "hola").message().public().color(0x80DFBC)
+    .reply("¡Hola a todos!")?;
 ```
 
-En este ejemplo, solo quien escribe `!hola` recibe **Árbitro: ¡Hola!**. Con `!saludo Ana` todos reciben **Árbitro: ¡Hola, Ana!**. Usa `announcement()` si prefieres omitir el nombre. Con anfitrión visible (`no_player = false`) y sin ajustes de formato, `message()` conserva el chat normal. El método directo `send_chat()` sigue requiriendo un anfitrión visible.
+El comando completo admite 140 unidades UTF-16. El prefijo y el nombre deben tener contenido y no incluir espacios. Se distinguen mayúsculas y minúsculas. Volver a registrar la misma clave sustituye su función y sus opciones. Las respuestas admiten 1000 unidades UTF-16 incluido el remitente, o 140 si se usa chat normal. Los comandos registrados se procesan antes de `filter_chat` y no generan otro `PlayerChat`.
 
-### Reglas comunes
+### Migrar desde la API anterior
 
-- Las funciones de respuesta de `command_with` y `command_args` deben cumplir `Send + Sync + 'static`. Si necesitas usar un `String` de tu programa, captura su valor con `move`.
-- El prefijo y el nombre deben tener contenido y no pueden incluir espacios. Juntos admiten hasta 140 unidades UTF-16. Se distingue entre mayúsculas y minúsculas. `!ping2` no activa `!ping`. Registrar el mismo comando otra vez sustituye su respuesta.
-- El motor intercepta los comandos registrados antes de `filter_chat`. No los difunde ni genera otro `PlayerChat` para ellos. Los demás mensajes siguen el filtro habitual. Para acciones de administración usa `PlayerChat` y verifica los permisos.
-- Las respuestas deben tener contenido. Los anuncios admiten hasta 1000 unidades UTF-16, incluido el nombre y el separador cuando se usa `message()`. El chat normal admite hasta 140. Si una respuesta dinámica incumple el límite, se genera `RoomEvent::CommandError`. Evita operaciones lentas dentro de la función.
+| Antes | Ahora |
+|---|---|
+| `sala.command("!", "hola", "Hola")?` | `sala.command("!", "hola").reply("Hola")?` |
+| `command_with` | `.run(\|_, jugador, args\| ...)` con `args.text()` |
+| `command_args` | `.run(\|_, jugador, args\| ...)` con `args.as_slice()` |
+| `sala.announcement().color(...).command(...)` | `sala.command("!", "hola").color(...).reply("Hola")?` |
+| `sala.message().command(...)` | `sala.command("!", "hola").message().reply("Hola")?` |
 
 ## Del primer comando al primer evento
 
@@ -126,6 +127,8 @@ fn main() -> std::io::Result<()> {
     sala.set_default_stadium("Big")?;
     sala.set_score_limit(5)?;
     sala.set_time_limit(0)?;
+    sala.command("!", "rojo").run(|sala, p, _| sala.set_player_team(p.id, Team::Red))?;
+    sala.command("!", "iniciar").admin_only().run(|sala, _, _| sala.start_game())?;
     sala.filter_chat(|_, texto| !texto.starts_with('!'));
     sala.run(|sala, evento| {
         match evento {
@@ -133,12 +136,7 @@ fn main() -> std::io::Result<()> {
             RoomEvent::PlayerJoin(p) => {
                 sala.send_announcement("Usa !rojo para jugar", Some(p.id), None)?;
             }
-            RoomEvent::PlayerChat { player, text } if text == "!rojo" => {
-                sala.set_player_team(player.id, Team::Red)?;
-            }
-            RoomEvent::PlayerChat { player, text } if player.admin && text == "!iniciar" => {
-                sala.start_game()?;
-            }
+            RoomEvent::CommandError(error) => eprintln!("{error}"),
             _ => {}
         }
         Ok(())

@@ -49,7 +49,35 @@ const ADMINS: &[&str] = &["TU_IDENTIFICADOR"];
 
 Deja `ADMIN_AL_PRIMERO` en `false` si juegas con desconocidos. Al activarlo, el primer jugador obtiene permisos cuando falta un administrador.
 
-Todos pueden usar **!ayuda**, **!ping**, **!sumar**, **!auth** y **!marcador**. Los administradores también pueden usar **!iniciar**, **!pausa**, **!seguir** y **!detener**.
+Todos pueden usar **!ayuda**, **!ping**, **!players**, **!sumar**, **!auth** y **!marcador**. Los administradores también pueden usar **!iniciar**, **!pausa**, **!seguir**, **!detener** y **`!kick <id> [motivo]`**.
+
+## Sintaxis rápida de comandos
+
+Registra los comandos después de abrir la sala y antes de `sala.listen()` o `sala.run(...)`. Cada respuesta se envía como anuncio privado por defecto.
+
+```rust
+use hax_ad_core::{Sound, Style};
+
+sala.command("!", "hola").reply("¡Hola!")?;
+sala.command("!", "ayuda").reply(["!ping · Latencia", "!players · Jugadores"])?;
+sala.command("!", "ping").color(0xFFD700).style(Style::Bold).sound(Sound::Silent)
+    .run(|_, p, _| format!("{} ms", p.ping))?;
+sala.command("!", "eco").run(|_, _, args| format!("Eco: {}", args.text()))?;
+sala.command("!", "players").run(|sala, _, _| {
+    sala.get_player_list().iter()
+        .map(|p| format!("[{}] {} · {} ms", p.id, p.name, p.ping))
+        .collect::<Vec<_>>()
+})?;
+sala.command("!", "pausa").admin_only().run(|sala, _, _| sala.pause_game(true))?;
+```
+
+| Para… | Usa |
+|---|---|
+| Cambiar el prefijo | `sala.command("/", "hola")` registra `/hola` al terminar con `.reply(...)` o `.run(...)` |
+| Leer argumentos | `args.first()`, `args.get(1)`, `args.as_slice()` o `args.text()` |
+| Responder varias veces | Devuelve un arreglo de textos o un `Vec<String>`. Cada elemento genera un mensaje |
+| Cambiar el destino o formato | Añade `.public()` para todos o `.message()` para mostrar el remitente |
+| Restringir una acción | Añade `.admin_only()` antes de `.run(...)`. Consulta el [ejemplo de expulsión](API.md#expulsar-por-id) |
 
 ## Ejemplo mínimo
 

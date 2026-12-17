@@ -51,32 +51,79 @@ fn main() -> io::Result<()> {
     if RECAPTCHA && !local {
         room.set_require_recaptcha(true)?;
     }
-    room.announcement()
+    room.command("!", "ayuda")
         .color(0xffd700)
         .style(Style::Bold)
-        .command(
-            "!",
-            "ayuda",
-            "!auth · !ping · !sumar <a> <b> · !marcador · Admin: !iniciar !pausa !seguir !detener",
-        )?;
-    room.message()
+        .reply([
+            "Comandos: !auth · !ping · !players · !sumar <a> <b> · !marcador",
+            "Admin: !iniciar · !pausa · !seguir · !detener",
+            "Expulsar: !kick <id> [motivo]",
+        ])?;
+    room.command("!", "ping")
         .color(0x80dfbc)
         .sound(Sound::Silent)
-        .command_with("!", "ping", |p, _| format!("Tu ping es de {} ms", p.ping))?;
-    room.announcement()
+        .run(|_, p, _| format!("Tu ping es de {} ms", p.ping))?;
+    room.command("!", "players")
+        .color(0xffd700)
+        .run(|sala, _, _| {
+            sala.get_player_list()
+                .iter()
+                .map(|p| format!("[{}] {} · {} ms", p.id, p.name, p.ping))
+                .collect::<Vec<_>>()
+        })?;
+    room.command("!", "sumar")
         .color(0x87cefa)
-        .command_args("!", "sumar", |jugador, args| {
-            let [a, b] = args else {
-                return "Uso: !sumar <a> <b>".into();
+        .run(|_, jugador, args| {
+            let [a, b] = args.as_slice() else {
+                return "Uso: !sumar <a> <b>".to_string();
             };
             let (Ok(a), Ok(b)) = (a.parse::<i32>(), b.parse::<i32>()) else {
-                return "Escribe dos números enteros de 32 bits.".into();
+                return "Escribe dos números enteros de 32 bits.".to_string();
             };
             format!(
                 "{}, el resultado es {}",
                 jugador.name,
                 i64::from(a) + i64::from(b)
             )
+        })?;
+    room.command("!", "auth").run(|_, p, _| {
+        p.auth
+            .clone()
+            .unwrap_or_else(|| "Sin identidad verificada".into())
+    })?;
+    room.command("!", "marcador").run(|sala, _, _| {
+        sala.get_scores().map_or_else(
+            || "Sin partido".to_string(),
+            |g| format!("Rojo {} - {} Azul", g.red, g.blue),
+        )
+    })?;
+    room.command("!", "iniciar")
+        .admin_only()
+        .run(|s, _, _| s.start_game())?;
+    room.command("!", "detener")
+        .admin_only()
+        .run(|s, _, _| s.stop_game())?;
+    room.command("!", "pausa")
+        .admin_only()
+        .run(|s, _, _| s.pause_game(true))?;
+    room.command("!", "seguir")
+        .admin_only()
+        .run(|s, _, _| s.pause_game(false))?;
+    room.command("!", "kick")
+        .admin_only()
+        .run(|sala, jugador, args| {
+            let Some(id) = args.first().and_then(|s| s.parse::<u32>().ok()) else {
+                return Ok("Uso: !kick <id> [motivo]".to_string());
+            };
+            if id == 0 || id == jugador.id || sala.get_player(id).is_none() {
+                return Ok("Jugador inválido".to_string());
+            }
+            let motivo = args[1..].join(" ");
+            if motivo.encode_utf16().count() > 100 {
+                return Ok("El motivo supera las 100 unidades UTF-16.".to_string());
+            }
+            sala.kick(id, &motivo, false)?;
+            Ok(format!("Expulsión solicitada para {id}"))
         })?;
     room.filter_chat(|_, text| !text.starts_with('!'));
     room.sync()?;
@@ -139,30 +186,7 @@ fn main() -> io::Result<()> {
                 }
             }
             RoomEvent::PlayerChat { player: p, text } if text.starts_with('!') => {
-                match text.trim() {
-                    "!auth" => r.send_announcement(
-                        p.auth.as_deref().unwrap_or("Sin identidad verificada"),
-                        Some(p.id),
-                        None,
-                    )?,
-                    "!marcador" => r.send_announcement(
-                        &r.get_scores().map_or_else(
-                            || "Sin partido".into(),
-                            |g| format!("Rojo {} - {} Azul", g.red, g.blue),
-                        ),
-                        Some(p.id),
-                        None,
-                    )?,
-                    "!iniciar" if p.admin => r.start_game()?,
-                    "!detener" if p.admin => r.stop_game()?,
-                    "!pausa" if p.admin => r.pause_game(true)?,
-                    "!seguir" if p.admin => r.pause_game(false)?,
-                    _ => r.send_announcement(
-                        "Comando desconocido o sin permiso. Usa !ayuda.",
-                        Some(p.id),
-                        None,
-                    )?,
-                }
+                r.send_announcement("Comando desconocido. Usa !ayuda.", Some(p.id), None)?;
             }
             RoomEvent::GameStart => {
                 playing = true;
@@ -191,7 +215,7 @@ fn main() -> io::Result<()> {
                     r.close()?;
                 }
             }
-            RoomEvent::CommandError(msg) => return Err(io::Error::other(msg)),
+            RoomEvent::CommandError(msg) => eprintln!("Error de comando: {msg}"),
             _ => {}
         }
         Ok(())
